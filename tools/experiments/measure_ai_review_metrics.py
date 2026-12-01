@@ -1,0 +1,395 @@
+"""Measure AI Review (UC11) latency, strict JSON schema pass rate, evidenceAllowlist compliance, and security guards for Muc 4."""
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import statistics
+import time
+import urllib.error
+import urllib.request
+
+EXPECTED_TOP_KEYS = {
+    "riskSummary",
+    "evidence",
+    "reviewChecklist",
+    "refactorSuggestions",
+    "limitations",
+}
+
+
+def call(
+    base: str, method: str, path: str, body: dict | None = None, timeout: int = 60
+) -> tuple[int, object, float]:
+    """Execute one REST API call under /api and measure wall-clock latency in ms."""
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(
+        base.rstrip("/") + "/api" + path,
+        data=data,
+        method=method,
+        headers={"Content-Type": "application/json"},
+    )
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            status = resp.status
+    except urllib.error.HTTPError as err:
+        raw = err.read()
+        status = err.code
+    ms = (time.perf_counter() - t0) * 1000.0
+    try:
+        parsed = json.loads(raw) if raw else None
+    except ValueError:
+        parsed = raw.decode("utf-8", errors="replace")
+    return status, parsed, ms
+
+
+def summarize(samples: list[float]) -> dict | None:
+    """Compute sample count, min, median, p95, and max in milliseconds."""
+    if not samples:
+        return None
+    ordered = sorted(samples)
+    p95 = ordered[min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))]
+    return {
+        "n": len(ordered),
+        "minMs": round(ordered[0], 2),
+        "medianMs": round(statistics.median(ordered), 2),
+        "p95Ms": round(p95, 2),
+        "maxMs": round(ordered[-1], 2),
+    }
+
+
+def _check_advice_items(
+    items: object,
+    field: str,
+    min_len: int,
+    max_len: int,
+    returned_ids: set[str],
+    errors: list[str],
+) -> bool:
+    if not isinstance(items, list) or not (min_len <= len(items) <= max_len):
+        errors.append(f"{field} length invalid")
+        return False
+    allow_ok = True
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict) or set(item.keys()) != {"text", "evidenceIds"}:
+            errors.append(f"{field}[{idx}] invalid keys")
+            continue
+        text = item.get("text")
+        eids = item.get("evidenceIds")
+        if not isinstance(text, str) or not (1 <= len(text) <= 600):
+            errors.append(f"{field}[{idx}].text invalid")
+        if not isinstance(eids, list) or not (1 <= len(eids) <= 10):
+            errors.append(f"{field}[{idx}].evidenceIds invalid")
+            allow_ok = False
+            continue
+        for eid in eids:
+            if not isinstance(eid, str) or eid not in returned_ids:
+                errors.append(f"{field}[{idx}] unverified evidenceId={eid!r}")
+                allow_ok = False
+    return allow_ok
+
+
+def validate_review_output(result: object, allowlist_keys: set[str]) -> tuple[bool, bool, list[str]]:
+    """Validate strict 5-key JSON schema and evidenceAllowlist grounding constraints."""
+    errors: list[str] = []
+    if not isinstance(result, dict) or set(result.keys()) != EXPECTED_TOP_KEYS:
+        errors.append("top-level keys mismatch")
+        return False, False, errors
+
+    risk = result.get("riskSummary")
+    if not isinstance(risk, str) or not (1 <= len(risk) <= 1200):
+        errors.append("riskSummary invalid")
+
+    ev_list = result.get("evidence")
+    returned_ids: set[str] = set()
+    allowlist_ok = True
+    if not isinstance(ev_list, list) or not (1 <= len(ev_list) <= 10):
+        errors.append("evidence array invalid")
+        allowlist_ok = False
+    else:
+        for idx, item in enumerate(ev_list):
+            if not isinstance(item, dict) or set(item.keys()) != {"evidenceId", "explanation"}:
+                errors.append(f"evidence[{idx}] invalid keys")
+                allowlist_ok = False
+                continue
+            eid = item.get("evidenceId")
+            exp = item.get("explanation")
+            if not isinstance(eid, str) or not (2 <= len(eid) <= 4):
+                errors.append(f"evidence[{idx}].evidenceId invalid")
+                allowlist_ok = False
+                continue
+            if not isinstance(exp, str) or not (1 <= len(exp) <= 600):
+                errors.append(f"evidence[{idx}].explanation invalid")
+            if eid in returned_ids:
+                errors.append(f"duplicate evidenceId={eid!r}")
+                allowlist_ok = False
+            if eid not in allowlist_keys:
+                errors.append(f"evidenceId outside allowlist: {eid!r}")
+                allowlist_ok = False
+            returned_ids.add(eid)
+
+    checklist_allow = _check_advice_items(
+        result.get("reviewChecklist"), "reviewChecklist", 1, 5, returned_ids, errors
+    )
+    refactor_allow = _check_advice_items(
+        result.get("refactorSuggestions"), "refactorSuggestions", 0, 3, returned_ids, errors
+    )
+    allowlist_ok = allowlist_ok and checklist_allow and refactor_allow
+
+    lims = result.get("limitations")
+    if not isinstance(lims, list) or not (1 <= len(lims) <= 5):
+        errors.append("limitations array invalid")
+    else:
+        for idx, lim in enumerate(lims):
+            if not isinstance(lim, str) or not (1 <= len(lim) <= 400):
+                errors.append(f"limitations[{idx}] invalid")
+
+    schema_ok = not errors
+    return schema_ok, allowlist_ok, errors
+
+
+def resolve_snapshot(base_url: str, repo_url: str, snapshot_id: int | None, observation_days: int) -> tuple[int, int]:
+    """Find or trigger a SUCCEEDED analysis snapshot for the target repository."""
+    if snapshot_id is not None:
+        st, snap, _ = call(base_url, "GET", f"/snapshots/{snapshot_id}")
+        if st != 200 or not isinstance(snap, dict):
+            raise RuntimeError(f"Snapshot {snapshot_id} unavailable: {st} {snap}")
+        return int(snap["repositoryId"]), snapshot_id
+
+    st, repos, _ = call(base_url, "GET", "/repositories?page=0&size=50")
+    repo_id = None
+    if st == 200 and isinstance(repos, list):
+        norm = repo_url.rstrip("/").lower()
+        for item in repos:
+            if isinstance(item, dict) and str(item.get("url", "")).rstrip("/").lower() == norm:
+                repo_id = int(item["id"])
+                break
+    if repo_id is None:
+        st, reg, _ = call(base_url, "POST", "/repositories", {"url": repo_url})
+        if st not in (200, 201) or not isinstance(reg, dict):
+            raise RuntimeError(f"Failed to register {repo_url}: {st} {reg}")
+        repo_id = int(reg["id"])
+
+    st, snaps, _ = call(base_url, "GET", f"/repositories/{repo_id}/snapshots?page=0&size=5")
+    if st == 200 and isinstance(snaps, dict) and snaps.get("items"):
+        return repo_id, int(snaps["items"][0]["id"])
+
+    st, job, _ = call(base_url, "POST", f"/repositories/{repo_id}/analyses", {"observationDays": observation_days})
+    if st != 202 or not isinstance(job, dict):
+        raise RuntimeError(f"Failed to enqueue analysis: {st} {job}")
+    job_id = int(job["jobId"])
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        _, state, _ = call(base_url, "GET", f"/jobs/{job_id}")
+        if isinstance(state, dict) and state.get("status") == "SUCCEEDED":
+            return repo_id, int(state["snapshotId"])
+        if isinstance(state, dict) and state.get("status") == "FAILED":
+            raise RuntimeError(f"Analysis job {job_id} failed: {state}")
+        time.sleep(1.5)
+    raise RuntimeError(f"Timed out waiting for analysis job {job_id}")
+
+
+def run_security_checks(base_url: str, snapshot_id: int, file_id: int, end_line: int) -> dict:
+    """Verify live 403 CONSENT_REQUIRED and 409 CONTEXT_CHANGED_PREVIEW_AGAIN guards."""
+    st_consent, body_consent, ms_consent = call(
+        base_url,
+        "POST",
+        f"/snapshots/{snapshot_id}/files/{file_id}/ai-reviews",
+        {"startLine": 1, "endLine": end_line, "consent": False, "contextHash": "0" * 64},
+    )
+    st_hash, body_hash, ms_hash = call(
+        base_url,
+        "POST",
+        f"/snapshots/{snapshot_id}/files/{file_id}/ai-reviews",
+        {"startLine": 1, "endLine": end_line, "consent": True, "contextHash": "0" * 64},
+    )
+    return {
+        "noConsentStatus": st_consent,
+        "noConsentPassed": st_consent == 403,
+        "noConsentLatencyMs": round(ms_consent, 2),
+        "noConsentBody": body_consent,
+        "badHashStatus": st_hash,
+        "badHashPassed": st_hash == 409,
+        "badHashLatencyMs": round(ms_hash, 2),
+        "badHashBody": body_hash,
+    }
+
+
+def wait_health(base_url: str, timeout: int = 60) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            st, _, _ = call(base_url, "GET", "/health", timeout=5)
+            if st == 200:
+                return
+        except Exception:
+            pass
+        time.sleep(1.0)
+    raise RuntimeError(f"Backend did not become healthy at {base_url}")
+
+
+def run_benchmark(
+    base_url: str,
+    repo_url: str,
+    snapshot_id: int | None,
+    observation_days: int,
+    samples: int,
+    max_lines: int,
+    preview_only: bool,
+    out_json: Path,
+) -> dict:
+    """Execute AI Review benchmark across top hotspot files and write structured JSON evidence."""
+    wait_health(base_url)
+    repo_id, resolved_snap = resolve_snapshot(base_url, repo_url, snapshot_id, observation_days)
+
+    st, page, _ = call(base_url, "GET", f"/snapshots/{resolved_snap}/hotspots?page=0&size=50")
+    if st != 200 or not isinstance(page, dict) or not page.get("items"):
+        raise RuntimeError(f"Hotspots unavailable for snapshot {resolved_snap}: {st} {page}")
+
+    candidates = [it for it in page["items"] if (it.get("nloc") or 0) >= 10] or list(page["items"])
+    selected = candidates[: max(1, min(samples, len(candidates)))]
+
+    preview_latencies: list[float] = []
+    review_latencies: list[float] = []
+    schema_passes = 0
+    allowlist_passes = 0
+    review_attempts = 0
+    providers_seen: set[str] = set()
+    models_seen: set[str] = set()
+    case_records: list[dict] = []
+
+    for idx, item in enumerate(selected):
+        file_id = int(item["fileId"])
+        file_path = str(item.get("pathAtSnapshot", ""))
+        nloc = int(item.get("nloc") or 20)
+        end_line = max(5, min(max_lines, nloc))
+
+        st_prev, prev_body, ms_prev = call(
+            base_url,
+            "POST",
+            f"/snapshots/{resolved_snap}/files/{file_id}/ai-review-preview",
+            {"startLine": 1, "endLine": end_line},
+        )
+        preview_ok = st_prev == 200 and isinstance(prev_body, dict) and bool(prev_body.get("contextHash"))
+        if preview_ok:
+            preview_latencies.append(ms_prev)
+
+        record: dict = {
+            "index": idx + 1,
+            "fileId": file_id,
+            "pathAtSnapshot": file_path,
+            "endLine": end_line,
+            "previewStatus": st_prev,
+            "previewLatencyMs": round(ms_prev, 2),
+        }
+
+        if preview_ok and not preview_only:
+            provider_avail = bool(prev_body.get("providerAvailable"))
+            record["providerAvailable"] = provider_avail
+            allow_keys = set((prev_body.get("context") or {}).get("evidenceAllowlist", {}).keys())
+            if provider_avail:
+                review_attempts += 1
+                st_rev, rev_body, ms_rev = call(
+                    base_url,
+                    "POST",
+                    f"/snapshots/{resolved_snap}/files/{file_id}/ai-reviews",
+                    {
+                        "startLine": 1,
+                        "endLine": end_line,
+                        "contextHash": prev_body["contextHash"],
+                        "consent": True,
+                    },
+                    timeout=90,
+                )
+                record["reviewStatus"] = st_rev
+                record["reviewLatencyMs"] = round(ms_rev, 2)
+                if st_rev == 200 and isinstance(rev_body, dict):
+                    review_latencies.append(ms_rev)
+                    schema_ok, allow_ok, val_errors = validate_review_output(
+                        rev_body.get("result"), allow_keys
+                    )
+                    if schema_ok:
+                        schema_passes += 1
+                    if allow_ok:
+                        allowlist_passes += 1
+                    meta = rev_body.get("metadata") or {}
+                    if meta.get("providerName"):
+                        providers_seen.add(str(meta["providerName"]))
+                    if meta.get("modelName"):
+                        models_seen.add(str(meta["modelName"]))
+                    record.update(
+                        {
+                            "reviewId": rev_body.get("reviewId"),
+                            "providerName": meta.get("providerName"),
+                            "modelName": meta.get("modelName"),
+                            "inputTokens": meta.get("inputTokens"),
+                            "outputTokens": meta.get("outputTokens"),
+                            "schemaValid": schema_ok,
+                            "evidenceAllowlistValid": allow_ok,
+                            "validationErrors": val_errors,
+                        }
+                    )
+                else:
+                    record["reviewError"] = rev_body
+        case_records.append(record)
+
+    sec_end = case_records[0]["endLine"] if case_records else 15
+    sec_file = int(selected[0]["fileId"])
+    security_guards = run_security_checks(base_url, resolved_snap, sec_file, sec_end)
+
+    report = {
+        "schemaVersion": 1,
+        "kind": "AI_REVIEW_METRICS_MUC4",
+        "measuredAtUtc": datetime.now(timezone.utc).isoformat(),
+        "baseUrl": base_url,
+        "repositoryId": repo_id,
+        "repositoryUrl": repo_url,
+        "snapshotId": resolved_snap,
+        "requestedSamples": samples,
+        "evaluatedSamples": len(case_records),
+        "previewOnly": preview_only,
+        "providersObserved": sorted(providers_seen),
+        "modelsObserved": sorted(models_seen),
+        "previewLatency": summarize(preview_latencies),
+        "reviewLatency": summarize(review_latencies),
+        "reviewAttempts": review_attempts,
+        "schemaPassCount": schema_passes,
+        "schemaPassRate": round(schema_passes / review_attempts, 4) if review_attempts else None,
+        "evidenceAllowlistPassCount": allowlist_passes,
+        "evidenceAllowlistPassRate": round(allowlist_passes / review_attempts, 4) if review_attempts else None,
+        "securityGuards": security_guards,
+        "cases": case_records,
+    }
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-url", default="http://127.0.0.1:8080")
+    parser.add_argument("--repo-url", default="https://github.com/spring-projects/spring-petclinic")
+    parser.add_argument("--snapshot-id", type=int, default=None)
+    parser.add_argument("--observation-days", type=int, default=365)
+    parser.add_argument("--samples", type=int, default=8)
+    parser.add_argument("--max-lines", type=int, default=40)
+    parser.add_argument("--preview-only", action="store_true")
+    parser.add_argument("--out-json", type=Path, required=True)
+    args = parser.parse_args()
+
+    report = run_benchmark(
+        base_url=args.base_url,
+        repo_url=args.repo_url,
+        snapshot_id=args.snapshot_id,
+        observation_days=args.observation_days,
+        samples=args.samples,
+        max_lines=args.max_lines,
+        preview_only=args.preview_only,
+        out_json=args.out_json,
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

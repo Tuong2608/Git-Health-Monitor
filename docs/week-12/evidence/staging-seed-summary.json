@@ -1,0 +1,57 @@
+{
+  "baseUrl": "https://ghm-staging-265-ute.malaysiawest.cloudapp.azure.com",
+  "capabilities": {
+    "workerEnabled": true,
+    "canAnalyze": true,
+    "maxObservationDays": 365,
+    "writesEnabled": true,
+    "pipelineAvailable": true
+  },
+  "seededRepositories": [
+    {
+      "repositoryUrl": "https://github.com/spring-projects/spring-petclinic",
+      "repositoryId": 1,
+      "jobId": 1,
+      "snapshotId": 1,
+      "headSha": "6b2ad3e46f086bcafdb102314a605e837f582e1e",
+      "summary": {
+        "qualityFlags": [
+          "LINEAGE_AMBIGUOUS",
+          "NO_FUNCTIONS"
+        ],
+        "ambiguousFiles": 13,
+        "noFunctionFiles": 17,
+        "selectedCommits": 41,
+        "coverageComplete": false,
+        "currentJavaFiles": 50,
+        "reachableCommits": 1050,
+        "hotspotPopulation": 26,
+        "filterLargeChangesets": false
+      },
+      "topHotspotCount": 5
+    },
+    {
+      "repositoryUrl": "https://github.com/apache/commons-csv",
+      "repositoryId": 2,
+      "jobId": 2,
+      "snapshotId": 2,
+      "headSha": "e4e283337c8284782d64918b34b922bef70fca08",
+      "summary": {
+        "qualityFlags": [
+          "LINEAGE_AMBIGUOUS",
+          "NO_FUNCTIONS"
+        ],
+        "ambiguousFiles": 7,
+        "noFunctionFiles": 3,
+        "selectedCommits": 242,
+        "coverageComplete": false,
+        "currentJavaFiles": 56,
+        "reachableCommits": 3329,
+        "hotspotPopulation": 46,
+        "filterLargeChangesets": false
+      },
+      "topHotspotCount": 5
+    }
+  ],
+  "note": "gs-rest-service is intentionally left unseeded so RQ3 participants can register & analyze it in Task T1."
+}
