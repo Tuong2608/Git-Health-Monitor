@@ -10,6 +10,7 @@ import re
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
 from rq2_trends import compare, instant
 
 

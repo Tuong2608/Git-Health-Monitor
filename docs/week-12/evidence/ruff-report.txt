@@ -1,0 +1,1071 @@
+Command: ruff check tools/experiments deploy/seed_staging.py
+Tool: ruff 0.17.3
+Date: 2026-12-01 15:18:51 +07:00
+ExitCode: 1
+
+=== Baseline statistics before safe F401,I001 fix (exit=1) ===
+17	UP012  	[*] unnecessary-encode-utf8
+10	UP017  	[*] datetime-timezone-utc
+10	I001   	[*] unsorted-imports
+ 6	FURB167	[*] regex-flag-alias
+ 4	BLE001 	[ ] blind-except
+ 4	TRY004 	[ ] type-check-without-type-error
+ 3	S110   	[ ] try-except-pass
+ 3	F401   	[*] unused-import
+ 2	FURB162	[ ] fromisoformat-replace-z
+ 2	B023   	[ ] function-uses-loop-variable
+ 2	FURB192	[ ] sorted-min-max
+ 2	RUF046 	[ ] unnecessary-cast-to-int
+ 2	F841   	[ ] unused-variable
+ 1	PLW1510	[ ] subprocess-run-without-check
+ 1	RUF059 	[ ] unused-unpacked-variable
+ 1	RUF007 	[ ] zip-instead-of-pairwise
+Found 70 errors.
+[*] 46 fixable with `--fix` (10 unsafe fixes available with `--fix --unsafe-fixes`).
+
+=== Current full ruff check (after safe --select F401,I001 --fix) ===
+BLE001 Do not catch blind exception: `Exception`
+  --> deploy\seed_staging.py:32:16
+   |
+30 |         try:
+31 |             parsed = json.loads(raw) if raw else {"raw": raw}
+32 |         except Exception:
+   |                ^^^^^^^^^
+33 |             parsed = {"raw": raw}
+34 |         return err.code, parsed
+   |
+
+S110 `try`-`except`-`pass` detected, consider logging the exception
+  --> deploy\seed_staging.py:45:9
+   |
+43 |                   if resp.status == 200 and resp.read().strip() == b"OK":
+44 |                       return
+45 | /         except Exception:
+46 | |             pass
+   | |________________^
+47 |           time.sleep(2)
+48 |       raise RuntimeError(f"Timed out waiting for {url}")
+   |
+
+BLE001 Do not catch blind exception: `Exception`
+  --> deploy\seed_staging.py:45:16
+   |
+43 |                 if resp.status == 200 and resp.read().strip() == b"OK":
+44 |                     return
+45 |         except Exception:
+   |                ^^^^^^^^^
+46 |             pass
+47 |         time.sleep(2)
+   |
+
+TRY004 Prefer `TypeError` exception for invalid type
+  --> tools\experiments\audit_rq2_coverage.py:42:9
+   |
+40 |     files = snapshot["files"]
+41 |     if not isinstance(files, list):
+42 |         raise ValueError(f"files must be a list for {label}")
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+43 |
+44 |     hotspot_files = []
+   |
+
+FURB162 Unnecessary timezone replacement with zero offset
+  --> tools\experiments\evaluate_rankings.py:51:37
+   |
+50 | def timestamp(value):
+51 |     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+52 |     if parsed.tzinfo is None:
+53 |         raise ValueError("Use timezone-aware timestamps")
+   |
+help: Remove `.replace()` call
+   |
+50 | def timestamp(value):
+   -     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+51 +     parsed = datetime.fromisoformat(value)
+52 |     if parsed.tzinfo is None:
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+FURB192 Prefer `min` over `sorted()` to compute the minimum value in a sequence
+   --> tools\experiments\evaluate_rq2_scenarios.py:154:27
+    |
+152 |                 top_example = None
+153 |                 if comp["changes"]:
+154 |                     top = sorted(comp["changes"], key=lambda c: (-abs(c["hotspotDelta"]), c["lineageKey"]))[0]
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+155 |                     top_example = {
+156 |                         "path": top["afterPath"],
+    |
+help: Replace with `min`
+    |
+153 |                 if comp["changes"]:
+    -                     top = sorted(comp["changes"], key=lambda c: (-abs(c["hotspotDelta"]), c["lineageKey"]))[0]
+154 +                     top = min(comp["changes"], key=lambda c: (-abs(c["hotspotDelta"]), c["lineageKey"]))
+155 |                     top_example = {
+    |
+note: This is an unsafe fix and may change runtime behavior
+
+UP017 [*] Use `datetime.UTC` alias
+   --> tools\experiments\evaluate_rq2_scenarios.py:207:53
+    |
+205 |         targets[f"F{i:02d}"] = i + 8  # 20..28
+206 |
+207 |     base_t0 = datetime(2025, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+    |                                                     ^^^^^^^^^^^^
+208 |     stream_parts: list[bytes] = []
+209 |     mark = 1
+    |
+help: Convert to `datetime.UTC` alias
+    |
+7   | import tempfile
+    - from datetime import datetime, timedelta, timezone
+8   + from datetime import datetime, timedelta, timezone, UTC
+9   | from decimal import Decimal
+--------------------------------------------------------------------------------
+206 |
+    -     base_t0 = datetime(2025, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+207 +     base_t0 = datetime(2025, 5, 1, 12, 0, 0, tzinfo=UTC)
+208 |     stream_parts: list[bytes] = []
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:218:26
+    |
+216 |             ccn = count if c_idx == count else 1
+217 |             src = java_source_with_ccn(cls, ccn, extra_lines=c_idx).encode("utf-8")
+218 |             commit_msg = f"t0 {cls} rev {c_idx}".encode("utf-8")
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+219 |             parent_line = f"from :{mark - 1}\n" if mark > 1 else ""
+220 |             header = (
+    |
+help: Remove unnecessary `encoding` argument
+    |
+217 |             src = java_source_with_ccn(cls, ccn, extra_lines=c_idx).encode("utf-8")
+    -             commit_msg = f"t0 {cls} rev {c_idx}".encode("utf-8")
+218 +             commit_msg = f"t0 {cls} rev {c_idx}".encode()
+219 |             parent_line = f"from :{mark - 1}\n" if mark > 1 else ""
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:220:22
+    |
+218 |               commit_msg = f"t0 {cls} rev {c_idx}".encode("utf-8")
+219 |               parent_line = f"from :{mark - 1}\n" if mark > 1 else ""
+220 |               header = (
+    |  ______________________^
+221 | |                 f"commit refs/heads/main\n"
+222 | |                 f"mark :{mark}\n"
+223 | |                 f"author Scenario Fixture <fixture@example.test> {ts} +0000\n"
+224 | |                 f"committer Scenario Fixture <fixture@example.test> {ts} +0000\n"
+225 | |                 f"data {len(commit_msg)}\n"
+226 | |             ).encode("utf-8")
+    | |_____________________________^
+227 |               file_op = f"M 100644 inline {cls}.java\ndata {len(src)}\n".encode("utf-8")
+228 |               stream_parts.append(header + commit_msg + b"\n" + parent_line.encode("utf-8") + file_op + src + b"\n")
+    |
+help: Remove unnecessary `encoding` argument
+    |
+225 |                 f"data {len(commit_msg)}\n"
+    -             ).encode("utf-8")
+226 +             ).encode()
+227 |             file_op = f"M 100644 inline {cls}.java\ndata {len(src)}\n".encode("utf-8")
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:227:23
+    |
+225 |                 f"data {len(commit_msg)}\n"
+226 |             ).encode("utf-8")
+227 |             file_op = f"M 100644 inline {cls}.java\ndata {len(src)}\n".encode("utf-8")
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+228 |             stream_parts.append(header + commit_msg + b"\n" + parent_line.encode("utf-8") + file_op + src + b"\n")
+229 |             mark += 1
+    |
+help: Remove unnecessary `encoding` argument
+    |
+226 |             ).encode("utf-8")
+    -             file_op = f"M 100644 inline {cls}.java\ndata {len(src)}\n".encode("utf-8")
+227 +             file_op = f"M 100644 inline {cls}.java\ndata {len(src)}\n".encode()
+228 |             stream_parts.append(header + commit_msg + b"\n" + parent_line.encode("utf-8") + file_op + src + b"\n")
+    |
+
+UP017 [*] Use `datetime.UTC` alias
+   --> tools\experiments\evaluate_rq2_scenarios.py:235:54
+    |
+233 |     # Wait: 180 days from 2025-05-01 is 2025-10-28; so use t0_end=2025-07-01 (start 2025-01-02),
+234 |     # t1_end=2025-08-01 (start 2025-02-02), t2_end=2025-09-01 (start 2025-03-05) -> all May commits remain inside all 3 windows!
+235 |     base_t1 = datetime(2025, 7, 15, 12, 0, 0, tzinfo=timezone.utc)
+    |                                                      ^^^^^^^^^^^^
+236 |     for idx in range(1, 6):  # F08 freq goes 9 -> 14, ccn -> 14 (rank passes F09..F11 -> 11/20 = 0.55)
+237 |         ts = int((base_t1 + timedelta(minutes=idx)).timestamp())
+    |
+help: Convert to `datetime.UTC` alias
+    |
+7   | import tempfile
+    - from datetime import datetime, timedelta, timezone
+8   + from datetime import datetime, timedelta, timezone, UTC
+9   | from decimal import Decimal
+--------------------------------------------------------------------------------
+234 |     # t1_end=2025-08-01 (start 2025-02-02), t2_end=2025-09-01 (start 2025-03-05) -> all May commits remain inside all 3 windows!
+    -     base_t1 = datetime(2025, 7, 15, 12, 0, 0, tzinfo=timezone.utc)
+235 +     base_t1 = datetime(2025, 7, 15, 12, 0, 0, tzinfo=UTC)
+236 |     for idx in range(1, 6):  # F08 freq goes 9 -> 14, ccn -> 14 (rank passes F09..F11 -> 11/20 = 0.55)
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:240:15
+    |
+238 |         ccn = 14 if idx == 5 else 9 + idx
+239 |         src = java_source_with_ccn("F08", ccn, extra_lines=10 + idx).encode("utf-8")
+240 |         msg = f"t1 F08 edit {idx}".encode("utf-8")
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+241 |         header = (
+242 |             f"commit refs/heads/main\nmark :{mark}\n"
+    |
+help: Remove unnecessary `encoding` argument
+    |
+239 |         src = java_source_with_ccn("F08", ccn, extra_lines=10 + idx).encode("utf-8")
+    -         msg = f"t1 F08 edit {idx}".encode("utf-8")
+240 +         msg = f"t1 F08 edit {idx}".encode()
+241 |         header = (
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:241:18
+    |
+239 |           src = java_source_with_ccn("F08", ccn, extra_lines=10 + idx).encode("utf-8")
+240 |           msg = f"t1 F08 edit {idx}".encode("utf-8")
+241 |           header = (
+    |  __________________^
+242 | |             f"commit refs/heads/main\nmark :{mark}\n"
+243 | |             f"author Scenario Fixture <fixture@example.test> {ts} +0000\n"
+244 | |             f"committer Scenario Fixture <fixture@example.test> {ts} +0000\n"
+245 | |             f"data {len(msg)}\n"
+246 | |         ).encode("utf-8")
+    | |_________________________^
+247 |           parent_line = f"from :{mark - 1}\n".encode("utf-8")
+248 |           file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+    |
+help: Remove unnecessary `encoding` argument
+    |
+245 |             f"data {len(msg)}\n"
+    -         ).encode("utf-8")
+246 +         ).encode()
+247 |         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:247:23
+    |
+245 |             f"data {len(msg)}\n"
+246 |         ).encode("utf-8")
+247 |         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+248 |         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+249 |         stream_parts.append(header + msg + b"\n" + parent_line + file_op + src + b"\n")
+    |
+help: Remove unnecessary `encoding` argument
+    |
+246 |         ).encode("utf-8")
+    -         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+247 +         parent_line = f"from :{mark - 1}\n".encode()
+248 |         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:248:19
+    |
+246 |         ).encode("utf-8")
+247 |         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+248 |         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+249 |         stream_parts.append(header + msg + b"\n" + parent_line + file_op + src + b"\n")
+250 |         mark += 1
+    |
+help: Remove unnecessary `encoding` argument
+    |
+247 |         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+    -         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+248 +         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode()
+249 |         stream_parts.append(header + msg + b"\n" + parent_line + file_op + src + b"\n")
+    |
+
+UP017 [*] Use `datetime.UTC` alias
+   --> tools\experiments\evaluate_rq2_scenarios.py:254:54
+    |
+253 |     # Bump F12..F15 threshold? No, bump F08 from 14 -> 24 (passes F12..F15 values 20..23 -> rank 15/20 = 0.75!)
+254 |     base_t2 = datetime(2025, 8, 15, 12, 0, 0, tzinfo=timezone.utc)
+    |                                                      ^^^^^^^^^^^^
+255 |     for idx in range(1, 11):  # 14 + 10 = 24
+256 |         ts = int((base_t2 + timedelta(minutes=idx)).timestamp())
+    |
+help: Convert to `datetime.UTC` alias
+    |
+7   | import tempfile
+    - from datetime import datetime, timedelta, timezone
+8   + from datetime import datetime, timedelta, timezone, UTC
+9   | from decimal import Decimal
+--------------------------------------------------------------------------------
+253 |     # Bump F12..F15 threshold? No, bump F08 from 14 -> 24 (passes F12..F15 values 20..23 -> rank 15/20 = 0.75!)
+    -     base_t2 = datetime(2025, 8, 15, 12, 0, 0, tzinfo=timezone.utc)
+254 +     base_t2 = datetime(2025, 8, 15, 12, 0, 0, tzinfo=UTC)
+255 |     for idx in range(1, 11):  # 14 + 10 = 24
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:259:15
+    |
+257 |         ccn = 24 if idx == 10 else 14 + idx
+258 |         src = java_source_with_ccn("F08", ccn, extra_lines=20 + idx).encode("utf-8")
+259 |         msg = f"t2 F08 escalation {idx}".encode("utf-8")
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+260 |         header = (
+261 |             f"commit refs/heads/main\nmark :{mark}\n"
+    |
+help: Remove unnecessary `encoding` argument
+    |
+258 |         src = java_source_with_ccn("F08", ccn, extra_lines=20 + idx).encode("utf-8")
+    -         msg = f"t2 F08 escalation {idx}".encode("utf-8")
+259 +         msg = f"t2 F08 escalation {idx}".encode()
+260 |         header = (
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:260:18
+    |
+258 |           src = java_source_with_ccn("F08", ccn, extra_lines=20 + idx).encode("utf-8")
+259 |           msg = f"t2 F08 escalation {idx}".encode("utf-8")
+260 |           header = (
+    |  __________________^
+261 | |             f"commit refs/heads/main\nmark :{mark}\n"
+262 | |             f"author Scenario Fixture <fixture@example.test> {ts} +0000\n"
+263 | |             f"committer Scenario Fixture <fixture@example.test> {ts} +0000\n"
+264 | |             f"data {len(msg)}\n"
+265 | |         ).encode("utf-8")
+    | |_________________________^
+266 |           parent_line = f"from :{mark - 1}\n".encode("utf-8")
+267 |           file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+    |
+help: Remove unnecessary `encoding` argument
+    |
+264 |             f"data {len(msg)}\n"
+    -         ).encode("utf-8")
+265 +         ).encode()
+266 |         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:266:23
+    |
+264 |             f"data {len(msg)}\n"
+265 |         ).encode("utf-8")
+266 |         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+267 |         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+268 |         stream_parts.append(header + msg + b"\n" + parent_line + file_op + src + b"\n")
+    |
+help: Remove unnecessary `encoding` argument
+    |
+265 |         ).encode("utf-8")
+    -         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+266 +         parent_line = f"from :{mark - 1}\n".encode()
+267 |         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\evaluate_rq2_scenarios.py:267:19
+    |
+265 |         ).encode("utf-8")
+266 |         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+267 |         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+268 |         stream_parts.append(header + msg + b"\n" + parent_line + file_op + src + b"\n")
+269 |         mark += 1
+    |
+help: Remove unnecessary `encoding` argument
+    |
+266 |         parent_line = f"from :{mark - 1}\n".encode("utf-8")
+    -         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode("utf-8")
+267 +         file_op = f"M 100644 inline F08.java\ndata {len(src)}\n".encode()
+268 |         stream_parts.append(header + msg + b"\n" + parent_line + file_op + src + b"\n")
+    |
+
+F841 Local variable `r_ev1` is assigned to but never used
+   --> tools\experiments\evaluate_rq2_scenarios.py:369:9
+    |
+367 | …     _git(s2_repo, "mv", "src/LegacyService.java", "src/RenamedService.java")
+368 | …     r_ev1 = _git(s2_repo, "commit", "-m", "rename LegacyService -> RenamedService", env_extra={"GIT_AUTHOR_DATE": "2025-07-05T10:00…
+369 | …     r_ev1 = _git(s2_repo, "rev-parse", "HEAD")
+    |       ^^^^^
+370 | …     r_ev2 = _commit_files(s2_repo, {"src/RenamedService.java": java_source_with_ccn("RenamedService", 5, extra_lines=10)}, "add bra…
+371 | …     r_ev3 = _commit_files(s2_repo, {"src/RenamedService.java": java_source_with_ccn("RenamedService", 7, extra_lines=10)}, "add bra…
+    |
+help: Remove assignment to unused variable `r_ev1`
+    |
+368 |         r_ev1 = _git(s2_repo, "commit", "-m", "rename LegacyService -> RenamedService", env_extra={"GIT_AUTHOR_DATE": "2025-07-05T10:00:00Z", "GIT_COMMITTER_DATE": "2025-07-05T10:00:00Z"})
+    -         r_ev1 = _git(s2_repo, "rev-parse", "HEAD")
+369 +         _git(s2_repo, "rev-parse", "HEAD")
+370 |         r_ev2 = _commit_files(s2_repo, {"src/RenamedService.java": java_source_with_ccn("RenamedService", 5, extra_lines=10)}, "add branches 1", "2025-07-15T10:00:00Z")
+    |
+note: This is an unsafe fix and may change runtime behavior
+
+F841 Local variable `r_ev2` is assigned to but never used
+   --> tools\experiments\evaluate_rq2_scenarios.py:370:9
+    |
+368 | …     r_ev1 = _git(s2_repo, "commit", "-m", "rename LegacyService -> RenamedService", env_extra={"GIT_AUTHOR_DATE": "2025-07-05T10:00…
+369 | …     r_ev1 = _git(s2_repo, "rev-parse", "HEAD")
+370 | …     r_ev2 = _commit_files(s2_repo, {"src/RenamedService.java": java_source_with_ccn("RenamedService", 5, extra_lines=10)}, "add bra…
+    |       ^^^^^
+371 | …     r_ev3 = _commit_files(s2_repo, {"src/RenamedService.java": java_source_with_ccn("RenamedService", 7, extra_lines=10)}, "add bra…
+372 | …     t1_s2 = r_ev3
+    |
+help: Remove assignment to unused variable `r_ev2`
+    |
+369 |         r_ev1 = _git(s2_repo, "rev-parse", "HEAD")
+    -         r_ev2 = _commit_files(s2_repo, {"src/RenamedService.java": java_source_with_ccn("RenamedService", 5, extra_lines=10)}, "add branches 1", "2025-07-15T10:00:00Z")
+370 +         _commit_files(s2_repo, {"src/RenamedService.java": java_source_with_ccn("RenamedService", 5, extra_lines=10)}, "add branches 1", "2025-07-15T10:00:00Z")
+371 |         r_ev3 = _commit_files(s2_repo, {"src/RenamedService.java": java_source_with_ccn("RenamedService", 7, extra_lines=10)}, "add branches 2", "2025-08-01T10:00:00Z")
+    |
+note: This is an unsafe fix and may change runtime behavior
+
+TRY004 Prefer `TypeError` exception for invalid type
+  --> tools\experiments\evaluate_rq3_sus.py:68:13
+   |
+66 |         tasks = row.get("tasks")
+67 |         if not isinstance(tasks, dict):
+68 |             raise ValueError(f"Participant {pid} missing tasks object")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+69 |         passed_count = 0
+70 |         duration_sum = 0.0
+   |
+
+TRY004 Prefer `TypeError` exception for invalid type
+  --> tools\experiments\evaluate_rq3_sus.py:85:17
+   |
+83 |                 sec = t_entry.get("seconds")
+84 |             else:
+85 |                 raise ValueError(f"Invalid task entry for {pid}/{tid}")
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+86 |             if sec is not None:
+87 |                 if isinstance(sec, bool) or not isinstance(sec, (int, float)) or not math.isfinite(sec) or sec < 0:
+   |
+
+TRY004 Prefer `TypeError` exception for invalid type
+   --> tools\experiments\evaluate_rq3_sus.py:98:13
+    |
+ 96 |         sus_items = row.get("sus")
+ 97 |         if not isinstance(sus_items, list):
+ 98 |             raise ValueError(f"Participant {pid} missing 10-item sus list")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 99 |         sus = compute_sus_score(sus_items)
+100 |         sus_scores.append(sus)
+    |
+
+RUF046 Value being cast to `int` is already an integer
+  --> tools\experiments\measure_api_latency.py:34:41
+   |
+32 | def summarize(samples: list[float]) -> dict:
+33 |     ordered = sorted(samples)
+34 |     p95 = ordered[min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))]
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+35 |     return {
+36 |         "n": len(ordered),
+   |
+help: Remove unnecessary `int` call
+   |
+33 |     ordered = sorted(samples)
+   -     p95 = ordered[min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))]
+34 +     p95 = ordered[min(len(ordered) - 1, round(0.95 * (len(ordered) - 1)))]
+35 |     return {
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+S110 `try`-`except`-`pass` detected, consider logging the exception
+  --> tools\experiments\measure_api_latency.py:51:9
+   |
+49 |                   if resp.status == 200:
+50 |                       return
+51 | /         except Exception:
+52 | |             pass
+   | |________________^
+53 |           time.sleep(1)
+54 |       raise RuntimeError("backend did not become healthy")
+   |
+
+BLE001 Do not catch blind exception: `Exception`
+  --> tools\experiments\measure_api_latency.py:51:16
+   |
+49 |                 if resp.status == 200:
+50 |                     return
+51 |         except Exception:
+   |                ^^^^^^^^^
+52 |             pass
+53 |         time.sleep(1)
+   |
+
+RUF059 Unpacked variable `dup` is never used
+  --> tools\experiments\measure_api_latency.py:81:17
+   |
+79 |             raise RuntimeError(f"enqueue failed {url}: {status} {job}")
+80 |         enqueue_accepted.append(ms)
+81 |         status, dup, ms2 = call(args.base_url, "POST", f"/repositories/{repo['id']}/analyses",
+   |                 ^^^
+82 |                                 {"observationDays": args.observation_days})
+83 |         if status == 409:
+   |
+help: Prefix it with an underscore or any other dummy variable pattern
+   |
+80 |         enqueue_accepted.append(ms)
+   -         status, dup, ms2 = call(args.base_url, "POST", f"/repositories/{repo['id']}/analyses",
+81 +         status, _dup, ms2 = call(args.base_url, "POST", f"/repositories/{repo['id']}/analyses",
+82 |                                 {"observationDays": args.observation_days})
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP017 [*] Use `datetime.UTC` alias
+   --> tools\experiments\measure_api_latency.py:127:39
+    |
+125 | …     "schemaVersion": 1,
+126 | …     "kind": "NFR01_NFR02_API_LATENCY",
+127 | …     "measuredAtUtc": datetime.now(timezone.utc).isoformat(),
+    |                                     ^^^^^^^^^^^^
+128 | …     "baseUrl": args.base_url,
+129 | …     "scopeNote": "Local single-instance backend + PostgreSQL 18 on the student laptop; HTTP measured client-side including JSON par…
+    |
+help: Convert to `datetime.UTC` alias
+    |
+7   | import urllib.request
+    - from datetime import datetime, timezone
+8   + from datetime import datetime, timezone, UTC
+9   | from pathlib import Path
+--------------------------------------------------------------------------------
+126 |         "kind": "NFR01_NFR02_API_LATENCY",
+    -         "measuredAtUtc": datetime.now(timezone.utc).isoformat(),
+127 +         "measuredAtUtc": datetime.now(UTC).isoformat(),
+128 |         "baseUrl": args.base_url,
+    |
+
+FURB162 Unnecessary timezone replacement with zero offset
+  --> tools\experiments\rq2_trends.py:11:37
+   |
+10 | def instant(value):
+11 |     result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+12 |     if result.tzinfo is None:
+13 |         raise ValueError("Timestamp must include timezone")
+   |
+help: Remove `.replace()` call
+   |
+10 | def instant(value):
+   -     result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+11 +     result = datetime.fromisoformat(value)
+12 |     if result.tzinfo is None:
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP017 [*] Use `datetime.UTC` alias
+   --> tools\experiments\run_benchmark.py:110:53
+    |
+108 |     ]
+109 |     # Keep all commits strictly within [2026-01-10, 2026-06-25) inside 180-day window ending 2026-07-01T00:00:00Z
+110 |     base_dt = datetime(2026, 1, 10, 0, 0, 0, tzinfo=timezone.utc)
+    |                                                     ^^^^^^^^^^^^
+111 |     step_seconds = max(1, (160 * 86400) // max(1, commit_count))
+    |
+help: Convert to `datetime.UTC` alias
+    |
+10  | import time
+    - from datetime import datetime, timedelta, timezone
+11  + from datetime import datetime, timedelta, timezone, UTC
+12  | from pathlib import Path
+--------------------------------------------------------------------------------
+109 |     # Keep all commits strictly within [2026-01-10, 2026-06-25) inside 180-day window ending 2026-07-01T00:00:00Z
+    -     base_dt = datetime(2026, 1, 10, 0, 0, 0, tzinfo=timezone.utc)
+110 +     base_dt = datetime(2026, 1, 10, 0, 0, 0, tzinfo=UTC)
+111 |     step_seconds = max(1, (160 * 86400) // max(1, commit_count))
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\run_benchmark.py:118:12
+    |
+116 |       first_ts = int(base_dt.timestamp())
+117 |       msg0 = b"bench seed all files"
+118 |       hdr0 = (
+    |  ____________^
+119 | |         f"commit refs/heads/main\nmark :{mark}\n"
+120 | |         f"author {authors[0][0]} <{authors[0][1]}> {first_ts} +0000\n"
+121 | |         f"committer {authors[0][0]} <{authors[0][1]}> {first_ts} +0000\n"
+122 | |         f"data {len(msg0)}\n"
+123 | |     ).encode("utf-8")
+    | |_____________________^
+124 |       stream.extend(hdr0 + msg0 + b"\n")
+125 |       for fi in range(file_count):
+    |
+help: Remove unnecessary `encoding` argument
+    |
+122 |         f"data {len(msg0)}\n"
+    -     ).encode("utf-8")
+123 +     ).encode()
+124 |     stream.extend(hdr0 + msg0 + b"\n")
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\run_benchmark.py:128:23
+    |
+126 |         cls = f"Module{fi:02d}"
+127 |         src = _java_class_source(cls, fi, (fi % 8) + 1).encode("utf-8")
+128 |         stream.extend(f"M 100644 inline src/main/java/bench/sample/{cls}.java\ndata {len(src)}\n".encode("utf-8"))
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+129 |         stream.extend(src + b"\n")
+130 |     mark += 1
+    |
+help: Remove unnecessary `encoding` argument
+    |
+127 |         src = _java_class_source(cls, fi, (fi % 8) + 1).encode("utf-8")
+    -         stream.extend(f"M 100644 inline src/main/java/bench/sample/{cls}.java\ndata {len(src)}\n".encode("utf-8"))
+128 +         stream.extend(f"M 100644 inline src/main/java/bench/sample/{cls}.java\ndata {len(src)}\n".encode())
+129 |         stream.extend(src + b"\n")
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\run_benchmark.py:136:15
+    |
+134 |         ts = int((base_dt + timedelta(seconds=ci * step_seconds)).timestamp())
+135 |         aname, aemail = authors[ci % len(authors)]
+136 |         msg = f"bench update #{ci}".encode("utf-8")
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+137 |         hdr = (
+138 |             f"commit refs/heads/main\nmark :{mark}\n"
+    |
+help: Remove unnecessary `encoding` argument
+    |
+135 |         aname, aemail = authors[ci % len(authors)]
+    -         msg = f"bench update #{ci}".encode("utf-8")
+136 +         msg = f"bench update #{ci}".encode()
+137 |         hdr = (
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\run_benchmark.py:137:15
+    |
+135 |           aname, aemail = authors[ci % len(authors)]
+136 |           msg = f"bench update #{ci}".encode("utf-8")
+137 |           hdr = (
+    |  _______________^
+138 | |             f"commit refs/heads/main\nmark :{mark}\n"
+139 | |             f"author {aname} <{aemail}> {ts} +0000\n"
+140 | |             f"committer {aname} <{aemail}> {ts} +0000\n"
+141 | |             f"data {len(msg)}\n"
+142 | |         ).encode("utf-8")
+    | |_________________________^
+143 |           stream.extend(hdr + msg + f"\nfrom :{mark - 1}\n".encode("utf-8"))
+    |
+help: Remove unnecessary `encoding` argument
+    |
+141 |             f"data {len(msg)}\n"
+    -         ).encode("utf-8")
+142 +         ).encode()
+143 |         stream.extend(hdr + msg + f"\nfrom :{mark - 1}\n".encode("utf-8"))
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\run_benchmark.py:143:35
+    |
+141 |             f"data {len(msg)}\n"
+142 |         ).encode("utf-8")
+143 |         stream.extend(hdr + msg + f"\nfrom :{mark - 1}\n".encode("utf-8"))
+    |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+144 |
+145 |         touched = [ci % file_count]
+    |
+help: Remove unnecessary `encoding` argument
+    |
+142 |         ).encode("utf-8")
+    -         stream.extend(hdr + msg + f"\nfrom :{mark - 1}\n".encode("utf-8"))
+143 +         stream.extend(hdr + msg + f"\nfrom :{mark - 1}\n".encode())
+144 |
+    |
+
+UP012 [*] Unnecessary UTF-8 `encoding` argument to `encode`
+   --> tools\experiments\run_benchmark.py:152:27
+    |
+150 |             ccn = ((fi + ci) % 10) + 1
+151 |             src = _java_class_source(cls, ci, ccn).encode("utf-8")
+152 |             stream.extend(f"M 100644 inline src/main/java/bench/sample/{cls}.java\ndata {len(src)}\n".encode("utf-8"))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+153 |             stream.extend(src + b"\n")
+154 |         mark += 1
+    |
+help: Remove unnecessary `encoding` argument
+    |
+151 |             src = _java_class_source(cls, ci, ccn).encode("utf-8")
+    -             stream.extend(f"M 100644 inline src/main/java/bench/sample/{cls}.java\ndata {len(src)}\n".encode("utf-8"))
+152 +             stream.extend(f"M 100644 inline src/main/java/bench/sample/{cls}.java\ndata {len(src)}\n".encode())
+153 |             stream.extend(src + b"\n")
+    |
+
+PLW1510 `subprocess.run` without explicit `check` argument
+   --> tools\experiments\run_benchmark.py:180:16
+    |
+179 | def _hardware_info(java_cmd: str) -> dict:
+180 |     java_ver = subprocess.run([java_cmd, "-version"], capture_output=True, text=True).stderr.strip()
+    |                ^^^^^^^^^^^^^^
+181 |     git_ver = subprocess.check_output(["git", "--version"], text=True).strip()
+182 |     lizard_ver = subprocess.check_output(["lizard", "--version"], text=True).strip()
+    |
+help: Add explicit `check=False`
+    |
+179 | def _hardware_info(java_cmd: str) -> dict:
+    -     java_ver = subprocess.run([java_cmd, "-version"], capture_output=True, text=True).stderr.strip()
+180 +     java_ver = subprocess.run([java_cmd, "-version"], check=False, capture_output=True, text=True).stderr.strip()
+181 |     git_ver = subprocess.check_output(["git", "--version"], text=True).strip()
+    |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+
+S110 `try`-`except`-`pass` detected, consider logging the exception
+   --> tools\experiments\run_benchmark.py:194:5
+    |
+192 |               cpu_name = out[0].strip()
+193 |               ram_gb = round(int(out[1].strip()) / (1024 ** 3), 2)
+194 | /     except Exception:
+195 | |         pass
+    | |____________^
+196 |       return {
+197 |           "os": platform.platform(),
+    |
+
+BLE001 Do not catch blind exception: `Exception`
+   --> tools\experiments\run_benchmark.py:194:12
+    |
+192 |             cpu_name = out[0].strip()
+193 |             ram_gb = round(int(out[1].strip()) / (1024 ** 3), 2)
+194 |     except Exception:
+    |            ^^^^^^^^^
+195 |         pass
+196 |     return {
+    |
+
+UP017 [*] Use `datetime.UTC` alias
+   --> tools\experiments\run_benchmark.py:313:39
+    |
+311 |         "schemaVersion": 1,
+312 |         "kind": "NFR03_CORE_PIPELINE_SCALE_BENCHMARK",
+313 |         "measuredAtUtc": datetime.now(timezone.utc).isoformat(),
+    |                                       ^^^^^^^^^^^^
+314 |         "nfr03TargetMaxMs": 600_000,
+315 |         "iterationsPerScale": iterations,
+    |
+help: Convert to `datetime.UTC` alias
+    |
+10  | import time
+    - from datetime import datetime, timedelta, timezone
+11  + from datetime import datetime, timedelta, timezone, UTC
+12  | from pathlib import Path
+--------------------------------------------------------------------------------
+312 |         "kind": "NFR03_CORE_PIPELINE_SCALE_BENCHMARK",
+    -         "measuredAtUtc": datetime.now(timezone.utc).isoformat(),
+313 +         "measuredAtUtc": datetime.now(UTC).isoformat(),
+314 |         "nfr03TargetMaxMs": 600_000,
+    |
+
+RUF046 Value being cast to `int` is already an integer
+  --> tools\experiments\run_rq1.py:38:49
+   |
+36 |         raise ValueError("Insufficient non-merge commits for 80/20 temporal split")
+37 |     ordered = sorted(((sha, int(ts)) for sha, ts in non_merge_commits), key=lambda item: (item[1], item[0]))
+38 |     target_index = max(1, min(len(ordered) - 1, int(round(len(ordered) * target_ratio))))
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+39 |     cutoff_ts = ordered[target_index][1]
+40 |     # Keep identical timestamps on the same side of the cutoff boundary.
+   |
+help: Remove unnecessary `int` call
+   |
+37 |     ordered = sorted(((sha, int(ts)) for sha, ts in non_merge_commits), key=lambda item: (item[1], item[0]))
+   -     target_index = max(1, min(len(ordered) - 1, int(round(len(ordered) * target_ratio))))
+38 +     target_index = max(1, min(len(ordered) - 1, round(len(ordered) * target_ratio)))
+39 |     cutoff_ts = ordered[target_index][1]
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP017 [*] Use `datetime.UTC` alias
+  --> tools\experiments\run_rq1.py:91:34
+   |
+89 |     manifest = {
+90 |         "schemaVersion": 1,
+91 |         "frozenAt": datetime.now(timezone.utc).isoformat(),
+   |                                  ^^^^^^^^^^^^
+92 |         "proposalSha256": hashlib.sha256(proposal_path.read_bytes()).hexdigest(),
+93 |         "proposal": proposal,
+   |
+help: Convert to `datetime.UTC` alias
+   |
+12 | import subprocess
+   - from datetime import datetime, timedelta, timezone
+13 + from datetime import datetime, timedelta, timezone, UTC
+14 | from pathlib import Path
+--------------------------------------------------------------------------------
+90 |         "schemaVersion": 1,
+   -         "frozenAt": datetime.now(timezone.utc).isoformat(),
+91 +         "frozenAt": datetime.now(UTC).isoformat(),
+92 |         "proposalSha256": hashlib.sha256(proposal_path.read_bytes()).hexdigest(),
+   |
+
+B023 Function definition does not bind loop variable `cache`
+   --> tools\experiments\run_rq1.py:124:44
+    |
+123 |         def anc_max(sha):
+124 |             return max(int(x) for x in git(cache, "log", "--format=%ct", sha).splitlines())
+    |                                            ^^^^^
+125 |
+126 |         split = choose_temporal_split(non_merge, first_parent, anc_max, ratio)
+    |
+
+UP017 [*] Use `datetime.UTC` alias
+   --> tools\experiments\run_rq1.py:127:73
+    |
+126 |         split = choose_temporal_split(non_merge, first_parent, anc_max, ratio)
+127 |         cutoff_dt = datetime.fromtimestamp(split["cutoffEpochSeconds"], timezone.utc)
+    |                                                                         ^^^^^^^^^^^^
+128 |         obs_start_dt = cutoff_dt - timedelta(days=obs_days)
+129 |         pred_end_dt = datetime.fromtimestamp(max(all_times_head) + 1, timezone.utc)
+    |
+help: Convert to `datetime.UTC` alias
+    |
+12  | import subprocess
+    - from datetime import datetime, timedelta, timezone
+13  + from datetime import datetime, timedelta, timezone, UTC
+14  | from pathlib import Path
+--------------------------------------------------------------------------------
+126 |         split = choose_temporal_split(non_merge, first_parent, anc_max, ratio)
+    -         cutoff_dt = datetime.fromtimestamp(split["cutoffEpochSeconds"], timezone.utc)
+127 +         cutoff_dt = datetime.fromtimestamp(split["cutoffEpochSeconds"], UTC)
+128 |         obs_start_dt = cutoff_dt - timedelta(days=obs_days)
+    |
+
+UP017 [*] Use `datetime.UTC` alias
+   --> tools\experiments\run_rq1.py:129:71
+    |
+127 |         cutoff_dt = datetime.fromtimestamp(split["cutoffEpochSeconds"], timezone.utc)
+128 |         obs_start_dt = cutoff_dt - timedelta(days=obs_days)
+129 |         pred_end_dt = datetime.fromtimestamp(max(all_times_head) + 1, timezone.utc)
+    |                                                                       ^^^^^^^^^^^^
+130 |         obs_sha = split["observationSha"]
+131 |         obs_reachable = int(git(cache, "rev-list", "--count", obs_sha)) if obs_sha else 0
+    |
+help: Convert to `datetime.UTC` alias
+    |
+12  | import subprocess
+    - from datetime import datetime, timedelta, timezone
+13  + from datetime import datetime, timedelta, timezone, UTC
+14  | from pathlib import Path
+--------------------------------------------------------------------------------
+128 |         obs_start_dt = cutoff_dt - timedelta(days=obs_days)
+    -         pred_end_dt = datetime.fromtimestamp(max(all_times_head) + 1, timezone.utc)
+129 +         pred_end_dt = datetime.fromtimestamp(max(all_times_head) + 1, UTC)
+130 |         obs_sha = split["observationSha"]
+    |
+
+FURB167 [*] Use of regular expression alias `re.I`
+   --> tools\experiments\run_rq1.py:133:95
+    |
+131 |         obs_reachable = int(git(cache, "rev-list", "--count", obs_sha)) if obs_sha else 0
+132 |         tree = git(cache, "ls-tree", head).splitlines()
+133 |         licenses = [line for line in tree if re.search(r"\t(?:LICENSE|COPYING|NOTICE)", line, re.I)]
+    |                                                                                               ^^^^
+134 |         manifest["repositories"].append({
+135 |             "id": name,
+    |
+help: Replace with `re.IGNORECASE`
+    |
+132 |         tree = git(cache, "ls-tree", head).splitlines()
+    -         licenses = [line for line in tree if re.search(r"\t(?:LICENSE|COPYING|NOTICE)", line, re.I)]
+133 +         licenses = [line for line in tree if re.search(r"\t(?:LICENSE|COPYING|NOTICE)", line, re.IGNORECASE)]
+134 |         manifest["repositories"].append({
+    |
+
+FURB167 [*] Use of regular expression alias `re.I`
+   --> tools\experiments\run_rq1.py:314:59
+    |
+312 |     review_ledger = reviews_doc["repositories"]
+313 |     proposal = manifest["proposal"]
+314 |     candidate_re = re.compile(proposal["candidateRegex"], re.I)
+    |                                                           ^^^^
+315 |     neg_sample_size = int(proposal.get("negativeSamplePerRepo", 10))
+316 |     seed = int(proposal.get("seed", 23110170))
+    |
+help: Replace with `re.IGNORECASE`
+    |
+313 |     proposal = manifest["proposal"]
+    -     candidate_re = re.compile(proposal["candidateRegex"], re.I)
+314 +     candidate_re = re.compile(proposal["candidateRegex"], re.IGNORECASE)
+315 |     neg_sample_size = int(proposal.get("negativeSamplePerRepo", 10))
+    |
+
+B023 Function definition does not bind loop variable `cache`
+   --> tools\experiments\run_rq1.py:345:24
+    |
+344 |         def subject_fn(sha):
+345 |             return git(cache, "log", "-1", "--format=%s", sha)
+    |                        ^^^^^
+346 |
+347 |         pair, meta = build_case_from_snapshots(
+    |
+
+RUF007 Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
+  --> tools\experiments\run_rq2.py:35:48
+   |
+33 |     proposal = json.loads(proposal_path.read_text(encoding="utf-8"))
+34 |     ends = [instant(c) for c in proposal["cutoffs"]]
+35 |     if len(ends) < 2 or any(a >= b for a, b in zip(ends, ends[1:])) or proposal["windowDays"] < 1:
+   |                                                ^^^
+36 |         raise ValueError("Invalid schedule")
+37 |     cache_root.mkdir(parents=True, exist_ok=True)
+   |
+help: Replace `zip()` with `itertools.pairwise()`
+   |
+14 | from rq2_trends import compare, instant
+15 + import itertools
+16 |
+--------------------------------------------------------------------------------
+35 |     ends = [instant(c) for c in proposal["cutoffs"]]
+   -     if len(ends) < 2 or any(a >= b for a, b in zip(ends, ends[1:])) or proposal["windowDays"] < 1:
+36 +     if len(ends) < 2 or any(a >= b for a, b in itertools.pairwise(ends)) or proposal["windowDays"] < 1:
+37 |         raise ValueError("Invalid schedule")
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+UP017 [*] Use `datetime.UTC` alias
+  --> tools\experiments\run_rq2.py:38:62
+   |
+36 |         raise ValueError("Invalid schedule")
+37 |     cache_root.mkdir(parents=True, exist_ok=True)
+38 |     manifest = {"schemaVersion": 1, "frozenAt": datetime.now(timezone.utc).isoformat(),
+   |                                                              ^^^^^^^^^^^^
+39 |                 "proposalSha256": hashlib.sha256(proposal_path.read_bytes()).hexdigest(),
+40 |                 "proposal": proposal, "repositories": []}
+   |
+help: Convert to `datetime.UTC` alias
+   |
+10 | import subprocess
+   - from datetime import datetime, timedelta, timezone
+11 + from datetime import datetime, timedelta, timezone, UTC
+12 | from pathlib import Path
+--------------------------------------------------------------------------------
+37 |     cache_root.mkdir(parents=True, exist_ok=True)
+   -     manifest = {"schemaVersion": 1, "frozenAt": datetime.now(timezone.utc).isoformat(),
+38 +     manifest = {"schemaVersion": 1, "frozenAt": datetime.now(UTC).isoformat(),
+39 |                 "proposalSha256": hashlib.sha256(proposal_path.read_bytes()).hexdigest(),
+   |
+
+FURB167 [*] Use of regular expression alias `re.I`
+  --> tools\experiments\run_rq2.py:76:107
+   |
+74 |         # Capture license file names and Git blob IDs; do not infer permission from hosting alone.
+75 |         tree = git(cache, "ls-tree", head).splitlines()
+76 |         repo["licenseFiles"] = [line for line in tree if re.search(r"\t(?:LICENSE|COPYING|NOTICE)", line, re.I)]
+   |                                                                                                           ^^^^
+77 |         manifest["repositories"].append(repo)
+78 |     output.parent.mkdir(parents=True, exist_ok=True)
+   |
+help: Replace with `re.IGNORECASE`
+   |
+75 |         tree = git(cache, "ls-tree", head).splitlines()
+   -         repo["licenseFiles"] = [line for line in tree if re.search(r"\t(?:LICENSE|COPYING|NOTICE)", line, re.I)]
+76 +         repo["licenseFiles"] = [line for line in tree if re.search(r"\t(?:LICENSE|COPYING|NOTICE)", line, re.IGNORECASE)]
+77 |         manifest["repositories"].append(repo)
+   |
+
+FURB192 Prefer `min` over `sorted()` to compute the minimum value in a sequence
+  --> tools\experiments\summarize_rq2.py:41:13
+   |
+39 |         if not result["changes"]:
+40 |             continue
+41 |         c = sorted(result["changes"], key=lambda c: (-abs(c["hotspotDelta"]), c["lineageKey"]))[0]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+42 |         a, b = c["before"], c["after"]
+43 |         lines.extend([f"### {repo['id']} — cặp {row['index']-1} → {row['index']}", "",
+   |
+help: Replace with `min`
+   |
+40 |             continue
+   -         c = sorted(result["changes"], key=lambda c: (-abs(c["hotspotDelta"]), c["lineageKey"]))[0]
+41 +         c = min(result["changes"], key=lambda c: (-abs(c["hotspotDelta"]), c["lineageKey"]))
+42 |         a, b = c["before"], c["after"]
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+FURB167 [*] Use of regular expression alias `re.I`
+  --> tools\experiments\test_rq1_runner.py:44:58
+   |
+42 |         pred = {"windowStart": "2025-07-01T00:00:00Z", "windowEnd": "2025-12-01T00:00:00Z", "facts": []}
+43 |         pair, meta = build_case_from_snapshots(
+44 |             "javapoet", obs, pred, {}, re.compile("fix", re.I), 5, 23110170, lambda sha: "msg"
+   |                                                          ^^^^
+45 |         )
+46 |         self.assertIsNone(pair)
+   |
+help: Replace with `re.IGNORECASE`
+   |
+43 |         pair, meta = build_case_from_snapshots(
+   -             "javapoet", obs, pred, {}, re.compile("fix", re.I), 5, 23110170, lambda sha: "msg"
+44 +             "javapoet", obs, pred, {}, re.compile("fix", re.IGNORECASE), 5, 23110170, lambda sha: "msg"
+45 |         )
+   |
+
+FURB167 [*] Use of regular expression alias `re.I`
+  --> tools\experiments\test_rq1_runner.py:75:59
+   |
+73 |         }
+74 |         pair, meta = build_case_from_snapshots(
+75 |             "demo", obs, pred, reviews, re.compile("fix", re.I), 5, 23110170, lambda s: subjects[s]
+   |                                                           ^^^^
+76 |         )
+77 |         self.assertIsNotNone(pair)
+   |
+help: Replace with `re.IGNORECASE`
+   |
+74 |         pair, meta = build_case_from_snapshots(
+   -             "demo", obs, pred, reviews, re.compile("fix", re.I), 5, 23110170, lambda s: subjects[s]
+75 +             "demo", obs, pred, reviews, re.compile("fix", re.IGNORECASE), 5, 23110170, lambda s: subjects[s]
+76 |         )
+   |
+
+FURB167 [*] Use of regular expression alias `re.I`
+  --> tools\experiments\test_rq1_runner.py:87:90
+   |
+85 |         # Missing review entry must raise ValueError
+86 |         with self.assertRaises(ValueError):
+87 |             build_case_from_snapshots("demo", obs, pred, {"demo": {}}, re.compile("fix", re.I), 5, 23110170, lambda s: subjects[s])
+   |                                                                                          ^^^^
+88 |
+89 |     def test_summarize_verifies_hashes_and_renders_markdown(self):
+   |
+help: Replace with `re.IGNORECASE`
+   |
+86 |         with self.assertRaises(ValueError):
+   -             build_case_from_snapshots("demo", obs, pred, {"demo": {}}, re.compile("fix", re.I), 5, 23110170, lambda s: subjects[s])
+87 +             build_case_from_snapshots("demo", obs, pred, {"demo": {}}, re.compile("fix", re.IGNORECASE), 5, 23110170, lambda s: subjects[s])
+88 |
+   |
+
+Found 57 errors.
+[*] 33 fixable with `--fix` (10 unsafe fixes available with `--fix --unsafe-fixes`).
+
+=== Current rule statistics ===
+17	UP012  	[*] unnecessary-encode-utf8
+10	UP017  	[*] datetime-timezone-utc
+ 6	FURB167	[*] regex-flag-alias
+ 4	BLE001 	[ ] blind-except
+ 4	TRY004 	[ ] type-check-without-type-error
+ 3	S110   	[ ] try-except-pass
+ 2	FURB162	[ ] fromisoformat-replace-z
+ 2	B023   	[ ] function-uses-loop-variable
+ 2	FURB192	[ ] sorted-min-max
+ 2	RUF046 	[ ] unnecessary-cast-to-int
+ 2	F841   	[ ] unused-variable
+ 1	PLW1510	[ ] subprocess-run-without-check
+ 1	RUF059 	[ ] unused-unpacked-variable
+ 1	RUF007 	[ ] zip-instead-of-pairwise
+Found 57 errors.
+[*] 33 fixable with `--fix` (10 unsafe fixes available with `--fix --unsafe-fixes`).

@@ -2,7 +2,12 @@
 import tempfile
 import unittest
 from pathlib import Path
-from evaluate_rq3_sus import compute_sus_score, evaluate_participants, load_csv_responses
+
+from evaluate_rq3_sus import (
+    compute_sus_score,
+    evaluate_participants,
+    load_csv_responses,
+)
 
 
 class Rq3SusTests(unittest.TestCase):

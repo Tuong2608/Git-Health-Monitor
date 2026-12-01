@@ -1,5 +1,6 @@
 import copy
 import unittest
+
 from rq2_trends import compare
 
 

@@ -12,7 +12,8 @@ import re
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from evaluate_rankings import evaluate, percentiles, timestamp
+
+from evaluate_rankings import evaluate, percentiles
 
 
 def command(args, timeout=600):
