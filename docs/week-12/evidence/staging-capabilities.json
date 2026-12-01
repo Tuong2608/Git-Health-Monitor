@@ -1,0 +1,7 @@
+{
+    "workerEnabled":  true,
+    "canAnalyze":  true,
+    "maxObservationDays":  365,
+    "writesEnabled":  true,
+    "pipelineAvailable":  true
+}
