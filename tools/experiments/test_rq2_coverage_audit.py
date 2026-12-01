@@ -1,6 +1,7 @@
 """Unit tests for RQ2 population & coverage decomposition auditor."""
 import unittest
 from pathlib import Path
+
 from audit_rq2_coverage import audit_snapshot_payload, run_coverage_audit
 
 

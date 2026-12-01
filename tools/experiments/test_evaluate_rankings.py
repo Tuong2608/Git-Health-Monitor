@@ -1,6 +1,7 @@
 import copy
 import unittest
-from evaluate_rankings import percentiles, metrics, evaluate
+
+from evaluate_rankings import evaluate, metrics, percentiles
 
 
 class EvaluationTests(unittest.TestCase):

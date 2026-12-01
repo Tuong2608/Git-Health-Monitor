@@ -1,8 +1,8 @@
 """Unit tests for RQ2 scenario traceability and Week 9 OSS pilot audit (pure Python, CI-safe)."""
 import copy
-import json
 import unittest
 from pathlib import Path
+
 from evaluate_rq2_scenarios import (
     java_source_with_ccn,
     summarize_pilot_evidence,

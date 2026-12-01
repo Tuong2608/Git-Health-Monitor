@@ -3,8 +3,8 @@ import argparse
 import json
 import math
 from datetime import datetime
-from pathlib import Path
 from decimal import Decimal
+from pathlib import Path
 
 
 def instant(value):
