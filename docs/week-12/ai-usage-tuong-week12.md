@@ -18,3 +18,11 @@
 - **Phần sinh viên kiểm tra và xác nhận:**
   - Sinh viên trực tiếp đăng nhập cổng Khoa trên trình duyệt để AI đọc đúng bảng hạn mới (`12/12` cho Mục 1, 2, 4; `31/12` cho Mục 3, 5–14; `03/01–10/01` thi chống đạo văn; `04/01` phản biện với thầy Nguyễn Trần Thi Văn), rà soát lại danh sách 14 mục còn thiếu và xác nhận cho phép chạy `npm audit fix` khi thấy cảnh báo `critical` làm nghẽn job `frontend` trên CI.
   - Kiểm tra lại kết quả `38/38` Python unittest PASS sau khi dọn import và đọc rà lại nội dung báo cáo Tuần 12 trước khi dán lên web.
+
+## Phiên bổ sung tối ngày `01/12/2026` — Ghép `PR #18` (Toản) & Đồng bộ Tuần 12 (`PR #19`)
+
+- **Ngày dùng:** `01/12/2026`
+- **Công cụ / Model:** Antigravity
+- **Prompt gốc đã dùng:** Sau khi Toản đẩy nhánh `feat/toan-week-12`, hỗ trợ kiểm tra diff, mở và ghép PR #18, cập nhật file Excel tiến độ (`BaoCaoTIenDo_TLCN_Tuan12.xlsx`) và soạn lại nội dung báo cáo Tuần 12 cho gọn.
+- **Phần AI tạo ra / thực hiện:** Rà soát 13 tệp trên `feat/toan-week-12`, kiểm tra `/api/health` và `/api/analysis-capabilities` trên server staging HTTPS của Toản, mở và ghép `PR #18` sau khi CI đạt `5/5`, cập nhật `noi-dung-nop-web-tuan-12.md`, `ke-hoach-14-muc-thang-12.md`, `README.md`, sửa số lượng phân tách `38 + 5 = 43` trong `muc-09-kiem-thu-do-phu-defect-nop-web.md` và tạo lại `BaoCaoTIenDo_TLCN_Tuan12.xlsx` (`32 Hoàn thành / 6 Đang làm / 1 Chưa bắt đầu`).
+- **Phần sinh viên kiểm tra và xác nhận:** Kiểm tra phản hồi `200 OK` của staging HTTPS, xác nhận CI `5/5` job xanh và `43/43` test Python PASS sau khi ghép `PR #18`, đọc rà lại toàn bộ văn bản báo cáo và file Excel trước khi nộp. (Nhật ký dùng AI của Toản cho `PR #18` được lưu riêng tại `docs/week-12/ai-usage-toan-week12.md`.)
