@@ -1,6 +1,6 @@
 # Tuần 12 — Phân tích tĩnh, Bộ đo AI Review, Khung Word Tiểu luận & 14 mục cổng Khoa
 
-Thực hiện ngày `01/12/2026` trên nhánh `codex/tuong-week12` (**PR #17**, đã hợp nhất) và nhánh `feat/toan-week-12` (**chuẩn bị PR #18**), bám sát lịch nộp gia hạn mới trên cổng Khoa (`12/12` cho Mục 1, 2, 4 và `31/12` cho Mục 3, 5–14) cùng hai email hướng dẫn của thầy Phùng Huỳnh Xuân.
+Thực hiện ngày `01/12/2026` trên nhánh `codex/tuong-week12` (**PR #17**, đã hợp nhất), nhánh `feat/toan-week-12` (**PR #18**, đã hợp nhất) và `codex/tuong-week12-sync` (**PR #19** đồng bộ báo cáo cuối tuần), bám sát lịch nộp gia hạn mới trên cổng Khoa (`12/12` cho Mục 1, 2, 4 và `31/12` cho Mục 3, 5–14) cùng hai email hướng dẫn của thầy Phùng Huỳnh Xuân.
 
 ## Danh mục tài liệu Tuần 12
 

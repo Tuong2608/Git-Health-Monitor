@@ -1,6 +1,6 @@
 # Hồ sơ Kiểm thử, Độ phủ Mã nguồn & Theo dõi Defect (`Mục 9` — Hạn `31/12/2026`)
 
-Tài liệu tổng hợp nội dung chuẩn để dán lên **Mục 9** trên cổng Khoa (`projects-fit.hcmute.edu.vn`), trích xuất trực tiếp từ các biên bản chạy kiểm thử thật trên PostgreSQL 18.3, CI GitHub Actions và lịch sử PR `#1..#17`.
+Tài liệu tổng hợp nội dung chuẩn để dán lên **Mục 9** trên cổng Khoa (`projects-fit.hcmute.edu.vn`), trích xuất trực tiếp từ các biên bản chạy kiểm thử thật trên PostgreSQL 18.3, CI GitHub Actions và lịch sử PR `#1..#18`.
 
 ---
 
@@ -11,7 +11,7 @@ Hệ thống áp dụng chiến lược kiểm thử 4 tầng tự động hoàn
 | Tầng kiểm thử | Công cụ / Môi trường | Số lượng ca | Phạm vi kiểm chứng chính | Nguồn trong Repo |
 |---|---|---:|---|---|
 | **Backend Unit & Integration** | JUnit 5 + Spring Boot Test + PostgreSQL 18.3 thật + Lizard 1.24.3 | **122 / 122 PASS** | `GitIngestion`, `Lizard`, `RepositoryMetricCalculator`, Flyway `V1..V4`, hàng đợi `SKIP LOCKED`, lease/heartbeat, `BigDecimal` edge `+0.15`, `LlmReviewService` & HTTP end-to-end | `backend/src/test/java/com/example/demo/` |
-| **Python Experiment & Tools** | Python `unittest` | **43 / 43 PASS** *(39 ca trước Tuần 12 + 4 ca Tuần 12 cho `measure_ai_review_metrics`)* | Chia cắt thời gian `RQ1`, kịch bản `S1..S5` `RQ2`, phân rã độ phủ 369 file, tính điểm `SUS` Tiếng Việt/Anh và bộ đo `AI Review Mục 4` | `tools/experiments/test_*.py` |
+| **Python Experiment & Tools** | Python `unittest` | **43 / 43 PASS** *(38 ca trước Tuần 12 + 5 ca Tuần 12 cho `measure_ai_review_metrics`)* | Chia cắt thời gian `RQ1`, kịch bản `S1..S5` `RQ2`, phân rã độ phủ 369 file, tính điểm `SUS` Tiếng Việt/Anh và bộ đo `AI Review Mục 4` | `tools/experiments/test_*.py` |
 | **Frontend UI & Responsive E2E** | Playwright + Chromium (`1440×1000` & `375×812`) | **12 ca** (`10/10` mock PASS; `2` ca live kèm backend) | Luồng đăng ký kho, enqueue job, heatmap/chi tiết file, ngắt nét trend, AI Review 3 bước, `AbortController` chống stale response và chống tràn ngang Mobile `375px` | `frontend/e2e/` |
 | **API Latency & Security Live Check** | `measure_api_latency.py` + `demo-video` live capture | Xác nhận PASS | `POST /analyses` `202` max `46,00 ms`, `GET /hotspots` p95 `28,42 ms`, chặn `403 CONSENT_REQUIRED`, `409 CONTEXT_CHANGED_PREVIEW_AGAIN`, bảng `ai_review_audit` | `docs/week-11/evidence/nfr01-nfr02-api-latency.json` |
 
