@@ -19,3 +19,11 @@
 - **Phần sinh viên kiểm tra và xác nhận:**
   - Kiểm tra kết quả đo thực tế trên staging (`8/8` `ai-review-preview` `200 OK`, trung vị `267,27 ms`, `403 CONSENT_REQUIRED` đạt, `503 AI_PROVIDER_UNAVAILABLE` xác nhận provider đang tắt và tuyệt đối không ghi giả số liệu Mistral).
   - Rà soát lại toàn bộ kế hoạch chia việc để gửi Toản thống nhất, xem kiểm tra trực quan bộ slide 18 trang trước khi mang lên báo cáo thử với GVHD và kiểm tra lại nội dung báo cáo tuần 13 trước khi nộp.
+
+## Phiên nâng cấp giao diện ngày `08/12/2026` — Nhánh `feat/tuong-week13-ui-redesign` (`PR #22`)
+
+- **Ngày dùng:** `08/12/2026`
+- **Công cụ / Model:** Antigravity (áp dụng skill `impeccable`, `frontend-design`, `emil-design-engineering`)
+- **Prompt gốc đã dùng:** Thiết kế lại giao diện `frontend/` theo hướng công cụ phân tích chuyên nghiệp, bỏ vẻ đơn điệu và khử kiểu giao diện AI rập khuôn, giữ nguyên `backend/` và vượt qua toàn bộ bộ kiểm thử Playwright E2E.
+- **Phần AI tạo ra / thực hiện:** Xây dựng hệ thống token màu Studio Pine Light, tích hợp font `Be Vietnam Pro` + `JetBrains Mono` (`frontend/index.html`), bộ icon SVG thống nhất (`frontend/src/components/Icons.tsx`), viết lại `index.css`, `App.css`, `App.tsx`, `AnalysisDashboard.tsx` (thanh App Bar màu xanh rêu đậm, segmented tabs, thẻ Hotspot có thanh mức độ rủi ro & trạng thái NULL nét đứt, thanh tỷ lệ đóng góp HHI & cường độ Temporal Coupling, biểu đồ Trend có lưới, console bằng chứng nền tối và thanh tiến độ 3 bước AI Review) và xuất ảnh minh chứng `docs/week-13/evidence/ui-redesign-desktop.png`, `ui-redesign-mobile.png`.
+- **Phần sinh viên kiểm tra và xác nhận:** Kiểm tra trực quan ảnh chụp Desktop (`1440px`) & Mobile (`375px`), xử lý 3 lỗi hiển thị sau vòng QA đầu (đổi topbar từ sticky sang relative, tách nút `Mở #ID` đang chọn, dịu vòng chọn Hotspot), xác nhận `npm run lint` (`0` lỗi), `npm run build` đạt, `10/10` ca Playwright E2E PASS (`0` tràn ngang Mobile) và CI `5/5` job xanh.
