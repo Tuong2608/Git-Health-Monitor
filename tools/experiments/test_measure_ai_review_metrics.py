@@ -134,6 +134,7 @@ class TestMeasureAiReviewMetrics(unittest.TestCase):
                 self.assertTrue(out_path.exists())
                 self.assertEqual(rep["evaluatedSamples"], 2)
                 self.assertEqual(rep["reviewAttempts"], 2)
+                self.assertEqual(rep["minIntervalSec"], 0.0)
                 self.assertEqual(rep["schemaPassRate"], 1.0)
                 self.assertEqual(rep["evidenceAllowlistPassRate"], 1.0)
                 self.assertTrue(rep["securityGuards"]["noConsentPassed"])

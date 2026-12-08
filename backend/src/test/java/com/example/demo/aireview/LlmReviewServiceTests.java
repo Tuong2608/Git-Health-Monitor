@@ -464,4 +464,33 @@ class LlmReviewServiceTests {
                 .contains("***REDACTED***")
                 .doesNotContain("super-secret-value-999");
     }
+
+    @Test
+    void aiT13SystemPromptEmbedsFullOutputSchemaAndUniqueEvidenceRule() {
+        AtomicReference<String> capturedSystem = new AtomicReference<>();
+        String validJson = """
+                {
+                  "riskSummary": "Tóm tắt rủi ro dựa trên bằng chứng.",
+                  "evidence": [{"evidenceId": "E1", "explanation": "Hotspot 0.82 và maxCCN=8."}],
+                  "reviewChecklist": [{"text": "Kiểm tra điều kiện biên.", "evidenceIds": ["E1"]}],
+                  "refactorSuggestions": [],
+                  "limitations": ["Hotspot không chứng minh bug."]
+                }
+                """;
+        var service = new LlmReviewService((prompt, budget) -> {
+            capturedSystem.set(prompt.systemMessage());
+            return new ProviderResponse(validJson, "mistral", "codestral-latest", 420, 110);
+        });
+
+        var outcome = service.review(validContext("public class App {}\n", defaultAllowlist()), defaultBudget());
+        assertThat(outcome).isInstanceOf(Success.class);
+        assertThat(capturedSystem.get())
+                .contains("\"properties\"")
+                .contains("\"evidenceId\"")
+                .contains("\"explanation\"")
+                .contains("\"text\"")
+                .contains("\"evidenceIds\"")
+                .contains("\"$defs\"")
+                .contains("xuất hiện tối đa 1 lần trong mảng evidence");
+    }
 }

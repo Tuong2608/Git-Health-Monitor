@@ -238,6 +238,7 @@ def run_benchmark(
     max_lines: int,
     preview_only: bool,
     out_json: Path,
+    min_interval_sec: float = 0.0,
 ) -> dict:
     """Execute AI Review benchmark across top hotspot files and write structured JSON evidence."""
     wait_health(base_url)
@@ -258,6 +259,7 @@ def run_benchmark(
     providers_seen: set[str] = set()
     models_seen: set[str] = set()
     case_records: list[dict] = []
+    last_review_started: float | None = None
 
     for idx, item in enumerate(selected):
         file_id = int(item["fileId"])
@@ -289,6 +291,11 @@ def run_benchmark(
             record["providerAvailable"] = provider_avail
             allow_keys = set((prev_body.get("context") or {}).get("evidenceAllowlist", {}).keys())
             if provider_avail:
+                if min_interval_sec > 0 and last_review_started is not None:
+                    wait_sec = min_interval_sec - (time.monotonic() - last_review_started)
+                    if wait_sec > 0:
+                        time.sleep(wait_sec)
+                last_review_started = time.monotonic()
                 review_attempts += 1
                 st_rev, rev_body, ms_rev = call(
                     base_url,
@@ -349,6 +356,7 @@ def run_benchmark(
         "requestedSamples": samples,
         "evaluatedSamples": len(case_records),
         "previewOnly": preview_only,
+        "minIntervalSec": min_interval_sec,
         "providersObserved": sorted(providers_seen),
         "modelsObserved": sorted(models_seen),
         "previewLatency": summarize(preview_latencies),
@@ -375,6 +383,7 @@ def main() -> None:
     parser.add_argument("--samples", type=int, default=8)
     parser.add_argument("--max-lines", type=int, default=40)
     parser.add_argument("--preview-only", action="store_true")
+    parser.add_argument("--min-interval-sec", type=float, default=0.0)
     parser.add_argument("--out-json", type=Path, required=True)
     args = parser.parse_args()
 
@@ -387,6 +396,7 @@ def main() -> None:
         max_lines=args.max_lines,
         preview_only=args.preview_only,
         out_json=args.out_json,
+        min_interval_sec=args.min_interval_sec,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
