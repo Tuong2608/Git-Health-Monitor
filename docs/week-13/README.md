@@ -1,11 +1,12 @@
 # Tuần 13 — Chốt hạn 12/12 (Mục 1, 2, 4), Đo nền AI Preview trên Staging, Slide Báo cáo thử & Kế hoạch Tuần 13–15
 
-Thực hiện ngày `08/12/2026` trên nhánh `codex/tuong-week13` (`PR #20`) nhằm chuẩn bị đầy đủ hồ sơ trước buổi báo cáo/demo thử với GVHD (**PGS.TS. Hoàng Văn Dũng**), mốc hạn cứng **`12/12/2026`** của Mục 1, 2, 4 và đợt thu phiếu khảo sát thực tế `RQ3` (`Mục 11`).
+Thực hiện ngày `08/12/2026` trên các nhánh Tuần 13 (`PR #20`, `PR #21`, `PR #22`, `PR #23`) nhằm chuẩn bị đầy đủ hồ sơ trước buổi báo cáo/demo thử với GVHD (**PGS.TS. Hoàng Văn Dũng**), mốc hạn cứng **`12/12/2026`** của Mục 1, 2, 4 và đợt thu phiếu khảo sát thực tế `RQ3` (`Mục 11`).
 
 ## Danh mục tài liệu Tuần 13
 
 | Tài liệu / Minh chứng | Phụ trách | Nội dung chính |
 |---|---|---|
+| [Ảnh giao diện mới Desktop (`ui-redesign-desktop.png`)](evidence/ui-redesign-desktop.png) & [Mobile (`ui-redesign-mobile.png`)](evidence/ui-redesign-mobile.png) | Tưởng (`PR #22`) | Thiết kế lại toàn bộ `frontend/` (Studio Pine Light, thanh tỷ lệ HHI/Coupling, bản đồ Hotspot có mức rủi ro, stepper 3 bước AI Review), giữ nguyên `backend/` và đạt `10/10` Playwright E2E |
 | [Kế hoạch nước rút Tuần 13–15 & Bảo vệ (`plan-tuan-13-15.md`)](plan-tuan-13-15.md) | Tưởng (`PR #20`) | Phân công chi tiết từng tuần cho Tưởng, Toản và phần làm chung từ `08/12/2026` tới Hội đồng `18/01/2027` |
 | [Đo nền AI Preview & Guard trên Staging (`evidence/ai-review-preview-staging-baseline.json`)](evidence/ai-review-preview-staging-baseline.json) | Tưởng (`PR #20`) | Đo thực tế trên Azure HTTPS staging (`8/8` `ai-review-preview` `200 OK`, trung vị `267,27 ms`, `403 CONSENT_REQUIRED` PASS, `503 AI_PROVIDER_UNAVAILABLE` xác nhận provider đang tắt) |
 | [Phiếu chuẩn bị cập nhật Mục 4 & duyệt Mục 1, 2, 13 (`muc-04-cap-nhat-nop-web.md`)](muc-04-cap-nhat-nop-web.md) | Tưởng (`PR #20`) | Tổng hợp kết quả đo nền trên staging, lệnh 1 dòng chạy đo Mistral thật sau khi nạp key lên VM và mẫu dán Mục 4 trước hạn `12/12` |
