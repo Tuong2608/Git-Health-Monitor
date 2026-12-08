@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "kind": "AI_REVIEW_METRICS_MUC4",
+  "measuredAtUtc": "2026-12-08T10:06:09.334008+00:00",
+  "baseUrl": "https://ghm-staging-265-ute.malaysiawest.cloudapp.azure.com",
+  "repositoryId": 1,
+  "repositoryUrl": "https://github.com/spring-projects/spring-petclinic",
+  "snapshotId": 1,
+  "requestedSamples": 8,
+  "evaluatedSamples": 8,
+  "previewOnly": true,
+  "providersObserved": [],
+  "modelsObserved": [],
+  "previewLatency": {
+    "n": 8,
+    "minMs": 224.81,
+    "medianMs": 267.27,
+    "p95Ms": 1028.27,
+    "maxMs": 1028.27
+  },
+  "reviewLatency": null,
+  "reviewAttempts": 0,
+  "schemaPassCount": 0,
+  "schemaPassRate": null,
+  "evidenceAllowlistPassCount": 0,
+  "evidenceAllowlistPassRate": null,
+  "securityGuards": {
+    "noConsentStatus": 403,
+    "noConsentPassed": true,
+    "noConsentLatencyMs": 243.48,
+    "noConsentBody": {
+      "detail": "CONSENT_REQUIRED",
+      "instance": "/api/snapshots/1/files/3/ai-reviews",
+      "status": 403,
+      "title": "Forbidden",
+      "code": "CONSENT_REQUIRED"
+    },
+    "badHashStatus": 503,
+    "badHashPassed": false,
+    "badHashLatencyMs": 233.56,
+    "badHashBody": {
+      "detail": "AI_PROVIDER_UNAVAILABLE",
+      "instance": "/api/snapshots/1/files/3/ai-reviews",
+      "status": 503,
+      "title": "Service Unavailable",
+      "code": "AI_PROVIDER_UNAVAILABLE"
+    }
+  },
+  "cases": [
+    {
+      "index": 1,
+      "fileId": 3,
+      "pathAtSnapshot": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+      "endLine": 40,
+      "previewStatus": 200,
+      "previewLatencyMs": 1028.27
+    },
+    {
+      "index": 2,
+      "fileId": 8,
+      "pathAtSnapshot": "src/test/java/org/springframework/samples/petclinic/PostgresIntegrationTests.java",
+      "endLine": 40,
+      "previewStatus": 200,
+      "previewLatencyMs": 281.39
+    },
+    {
+      "index": 3,
+      "fileId": 48,
+      "pathAtSnapshot": "src/test/java/org/springframework/samples/petclinic/PetClinicConcurrencyTests.java",
+      "endLine": 40,
+      "previewStatus": 200,
+      "previewLatencyMs": 240.4
+    },
+    {
+      "index": 4,
+      "fileId": 47,
+      "pathAtSnapshot": "src/main/java/org/springframework/samples/petclinic/vet/VetController.java",
+      "endLine": 40,
+      "previewStatus": 200,
+      "previewLatencyMs": 276.37
+    },
+    {
+      "index": 5,
+      "fileId": 25,
+      "pathAtSnapshot": "src/main/java/org/springframework/samples/petclinic/owner/VisitController.java",
+      "endLine": 40,
+      "previewStatus": 200,
+      "previewLatencyMs": 258.16
+    },
+    {
+      "index": 6,
+      "fileId": 13,
+      "pathAtSnapshot": "src/main/java/org/springframework/samples/petclinic/model/NamedEntity.java",
+      "endLine": 21,
+      "previewStatus": 200,
+      "previewLatencyMs": 547.46
+    },
+    {
+      "index": 7,
+      "fileId": 43,
+      "pathAtSnapshot": "src/test/java/org/springframework/samples/petclinic/system/I18nPropertiesSyncTest.java",
+      "endLine": 40,
+      "previewStatus": 200,
+      "previewLatencyMs": 224.81
+    },
+    {
+      "index": 8,
+      "fileId": 24,
+      "pathAtSnapshot": "src/main/java/org/springframework/samples/petclinic/owner/PetValidator.java",
+      "endLine": 29,
+      "previewStatus": 200,
+      "previewLatencyMs": 250.65
+    }
+  ]
+}
