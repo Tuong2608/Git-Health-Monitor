@@ -1,22 +1,8 @@
-# Mẫu tin nhắn cho Tuần 13 (Hẹn thầy Dũng, gửi Toản và mời khảo sát RQ3)
+# Mẫu gửi khảo sát RQ3 và hướng dẫn bật Mistral trên Azure VM (Tuần 13)
 
 ---
 
-## 1. Tin nhắn xin lịch gặp thầy Hoàng Văn Dũng (demo thử & nhờ duyệt Mục 1, 2, 4 trước `12/12`)
-
-```text
-Em chào thầy ạ, em là Trần Văn Tưởng (nhóm đề tài 265 - Git Health Monitor cùng bạn Trần Quang Toản).
-
-Hiện nhóm em đã hoàn thiện phần hệ thống, triển khai xong môi trường staging HTTPS chạy thật trên Azure (https://ghm-staging-265-ute.malaysiawest.cloudapp.azure.com), chuẩn bị bộ slide tóm tắt và ghép xong khung báo cáo Word theo mẫu Khoa (đang chờ điền nốt số liệu khảo sát người dùng RQ3).
-
-Tuần này nhóm em xin phép hẹn thầy một buổi (tầm 20-30 phút, theo khung giờ thầy thuận tiện trong khoảng Thứ 4 đến Thứ 6 tuần này, trực tiếp hoặc online đều được ạ) để báo cáo tiến độ, demo thử hệ thống và xin ý kiến thầy góp ý cho khung báo cáo. Đồng thời nhóm em cũng xin nhờ thầy xem và xác nhận giúp Mục 1, Mục 2 và Mục 4 (sau khi nhóm bổ sung số liệu đo phần AI Review) trên cổng Khoa trước hạn 12/12 ạ.
-
-Em cảm ơn thầy nhiều ạ!
-```
-
----
-
-## 2. Tin nhắn mời bạn bè làm khảo sát RQ3 (`8–10` người, mất khoảng `10–15` phút)
+## 1. Tin nhắn mời bạn bè làm khảo sát RQ3 (`8–10` người, mất khoảng `10–15` phút)
 
 *(Điền link Google Form thật của nhóm vào `<LINK_GOOGLE_FORM>` trước khi gửi)*
 
@@ -33,7 +19,7 @@ Kết quả khảo sát chỉ dùng ẩn danh trong báo cáo học thuật củ
 
 ---
 
-## 3. Tin nhắn ngắn nhắc Toản nạp Mistral key lên Azure VM cho Mục 4
+## 2. Hướng dẫn gửi Toản nạp Mistral key lên Azure VM cho Mục 4
 
 ```text
 Toản ơi tối nay mình gửi bạn API key Mistral (codestral-latest) qua tin nhắn riêng nhé. Bạn SSH vào VM nạp 2 dòng này vào .env rồi restart backend giúp mình:

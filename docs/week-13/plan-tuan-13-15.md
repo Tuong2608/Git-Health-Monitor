@@ -21,7 +21,7 @@
 ## 2. Tuần 13 (`08/12 – 15/12`): Chốt Mục 1, 2, 4 + Demo thử GVHD + Khảo sát RQ3
 
 ### Phần của Tưởng (`23110170`)
-1. **`08/12`:** Chạy đo nền `ai-review-preview` & guard `403` trên staging HTTPS; dựng Slide báo cáo thử 18 trang (`.pptx`); gửi API key Mistral (`codestral-latest`) cho Toản nạp lên Azure VM; nhắn thầy Dũng xin lịch báo cáo & demo thử (`09/12–11/12`).
+1. **`08/12`:** Chạy đo nền `ai-review-preview` & guard `403` trên staging HTTPS; dựng Slide báo cáo thử 18 trang (`.pptx`); gửi API key Mistral (`codestral-latest`) cho Toản nạp lên Azure VM.
 2. **`09/12`:** Sau khi Toản bật Mistral provider trên VM, chạy đo đầy đủ `ai-review-metrics.json`, cập nhật số liệu AI Review thật vào **Mục 4**, rà **Mục 1, 2** và điền `"Không có"` cho **Mục 13**.
 3. **`09/12 – 10/12`:** Tạo Google Form tiếng Việt `RQ3` theo `docs/week-11/rq3-google-form-setup-and-csv-guide.md`.
 4. **`10/12 – 13/12`:** Mời `4–5` bạn bên Tưởng chạy `7` tác vụ trên staging HTTPS + điền Form `RQ3`.
