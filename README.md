@@ -1,5 +1,21 @@
 # Git Health Monitor
 
+## AI Review V5.1 · 14/12/2026
+
+Bản hiện tại tích hợp JGit, Lizard, PostgreSQL và AI Review. Trong chi tiết file Java, chọn đoạn mã rồi bấm **Xem trước dữ liệu gửi** để đọc điều kiện Java và bối cảnh Git. Bật `APP_AI_REVIEW_ENABLED=true` để dùng luồng này. Bản xem trước hoạt động cả khi nhà cung cấp AI chưa được bật. Khi cấu hình Mistral và người dùng xác nhận, hệ thống đối chiếu các dự đoán nhánh với mã tại snapshot. Mặc định `APP_AI_REVIEW_PROMPT_VERSION=AUTO` chọn V5.1 nếu phân tích Java tạo được đầu vào kiểm chứng, còn lại dùng V5. V5.1 dùng ID theo ngữ cảnh, đối chiếu riêng câu lệnh trực tiếp và hiển thị thời gian chờ khi có. Có thể cố định `V3`, `V4`, `V5` hoặc `V51` để đối chứng.
+
+- [Thiết kế và cách đo V5.1](docs/prompts/ai-review-v5.1.md)
+- [Đối chứng V5 và V5.1 trên ba repo](docs/prompts/ai-review-v5.1-results.md)
+
+- [Phạm vi, giới hạn và cách đo V5](docs/prompts/ai-review-v5.md)
+- [Kết quả đo các bản V3, V4 và V5](docs/prompts/ai-review-v5-results.md)
+- [Đối chứng prompt V5 trước và sau tinh chỉnh](docs/prompts/ai-review-v5-prompt-results.md)
+- [Hợp đồng API](docs/api-contract.md)
+
+## Mốc bàn giao trước đây
+
+Các ghi chú theo tuần bên dưới mô tả trạng thái tại thời điểm bàn giao.
+
 Bản thực hành tuần 3 của Toản: đăng ký URL repository, lưu PostgreSQL, xem danh sách/chi tiết qua REST API và React; biểu đồ Recharts dùng **dữ liệu minh họa** có nhãn riêng. Backend hiện tại **có module đọc Git đơn lập chưa nối adapter, đã có job/snapshot/cảnh báo trên PostgreSQL nhưng mặc định tắt; chưa tính metric và chưa gọi LLM**.
 
 Nhóm đã có PoC/feasibility riêng để xác minh hướng dùng JGit và Lizard; PoC này **chưa được tích hợp vào backend hiện tại**. Baseline metric chuẩn bị cho giai đoạn cài đặt nằm tại [Metric Specification v1](docs/metric-spec-v1.md).

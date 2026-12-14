@@ -4,9 +4,14 @@ import { focusRegion, num, useRemote } from './analysis'
 import type { Row } from './analysis'
 import { Failure, Json, WrapName } from './Panels'
 import { CodeExcerpt } from './JavaCode'
-import type { LineRange } from './CodeViewer'
+import type { LineRange, SourceLocation } from './CodeViewer'
+import { FindingReport, ReviewFeedback } from './FindingReport'
+import { ReviewAnalysis } from './ReviewAnalysis'
+import type { Analysis } from './ReviewAnalysis'
+import type { Findings } from './FindingReport'
 
 type ReviewProps = {
+  location: SourceLocation
   root: string
   initial?: LineRange
   onSelect: (range?: LineRange) => void
@@ -23,8 +28,10 @@ type RangeHint = {
 }
 type Preview = {
   contextHash: string
+  selectedVersion?: string
   providerAvailable: boolean
   providerName?: string
+  localAnalysis?: Analysis
   context: {
     snapshotId: string
     headSha: string
@@ -47,7 +54,7 @@ export function AiReview(props: ReviewProps) {
   )
 }
 
-function ReviewForm({ root, hint, initial, onCode, onSelect }: ReviewProps & { hint?: RangeHint }) {
+function ReviewForm({ root, location, hint, initial, onCode, onSelect }: ReviewProps & { hint?: RangeHint }) {
   const [start, setStart] = useState(initial?.start ?? hint?.startLine ?? 1)
   const [end, setEnd] = useState(initial?.end ?? hint?.endLine ?? 20)
   const [preview, setPreview] = useState<Preview | null>(null)
@@ -55,6 +62,14 @@ function ReviewForm({ root, hint, initial, onCode, onSelect }: ReviewProps & { h
   const [result, setResult] = useState<Row | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [retry, setRetry] = useState(false)
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    if (seconds <= 0) return
+    const until = Date.now() + seconds * 1000
+    const timer = window.setTimeout(() => setSeconds(Math.max(0, Math.ceil((until - Date.now()) / 1000))), 1000)
+    return () => window.clearTimeout(timer)
+  }, [seconds])
   const importsOnly = preview && preview.context.excerpts.every(e =>
     e.content.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '').split('\n').every(line => /^\s*(?:$|\/\/|(?:package|import)\s+[^;]+;\s*(?:$|\/\/))/.test(line))
   )
@@ -63,7 +78,7 @@ function ReviewForm({ root, hint, initial, onCode, onSelect }: ReviewProps & { h
     ? 'Nhập số dòng nguyên dương theo thứ tự từ đầu đến cuối.'
     : hint && end > hint.lineCount ? `File chỉ có ${hint.lineCount} dòng.`
     : end - start >= 200 ? 'Chọn tối đa 200 dòng.' : ''
-  const canSend = !busy && !importsOnly && !invalid && preview?.providerAvailable && consent && !result
+  const canSend = seconds === 0 && !busy && !importsOnly && !invalid && preview?.providerAvailable && consent && !result
 
   useEffect(() => {
     if (result) focusRegion('review-result')
@@ -77,6 +92,7 @@ function ReviewForm({ root, hint, initial, onCode, onSelect }: ReviewProps & { h
     setEnd(to)
     setPreview(null)
     setConsent(false)
+    setRetry(false)
     setResult(null)
     setError('')
   }
@@ -84,6 +100,7 @@ function ReviewForm({ root, hint, initial, onCode, onSelect }: ReviewProps & { h
   async function run(review: boolean) {
     if (busy || invalid || (review && !canSend)) return
     setBusy(true)
+    setRetry(false)
     setError('')
     setResult(null)
     try {
@@ -100,6 +117,10 @@ function ReviewForm({ root, hint, initial, onCode, onSelect }: ReviewProps & { h
       if (e instanceof ApiError && e.code === 'CONTEXT_CHANGED_PREVIEW_AGAIN') {
         setPreview(null)
         setConsent(false)
+      }
+      if (review && e instanceof ApiError && ['RATE_LIMITED', 'PROVIDER_RATE_LIMITED', 'PROVIDER_UNAVAILABLE'].includes(e.code)) {
+        setSeconds(e.retryAfterSeconds)
+        setRetry(true)
       }
       setError(e instanceof Error ? e.message : 'AI review thất bại.')
     } finally {
@@ -156,6 +177,13 @@ function ReviewForm({ root, hint, initial, onCode, onSelect }: ReviewProps & { h
               </div>
             ))}
           </div>
+          {preview.localAnalysis && !result && (
+            <ReviewAnalysis value={preview.localAnalysis} fallback={!preview.providerAvailable || !!error} />
+          )}
+          {preview.localAnalysis && !result && preview.selectedVersion && <p className="muted">
+            {preview.selectedVersion === 'V51' ? 'V5.1 · Đề xuất ca thử và đối chiếu nhánh khi đủ dữ liệu.'
+              : 'V5 · Đề xuất ca thử theo đoạn mã.'}
+          </p>}
           <details className="context-hash">
             <summary>Toàn bộ dữ liệu và mã xác thực SHA-256</summary>
             <code>{preview.contextHash}</code>
@@ -173,16 +201,21 @@ function ReviewForm({ root, hint, initial, onCode, onSelect }: ReviewProps & { h
             <label className="consent">
               <input type="checkbox" checked={consent} disabled={busy || !preview.providerAvailable}
                 onChange={e => setConsent(e.target.checked)} />
-              <span>Tôi đồng ý gửi đoạn mã, chỉ số và thông tin snapshot đã xem trước đến {preview.providerName || 'nhà cung cấp AI'}.</span>
+              <span>Tôi đồng ý gửi đoạn mã, chỉ số{preview.localAnalysis && ', phân tích cấu trúc, gợi ý đầu vào (không gửi đáp án)'} và thông tin snapshot đã xem trước đến {preview.providerName || 'nhà cung cấp AI'}.{preview.localAnalysis && ' Có thể thử lại một lần khi gặp lỗi tạm thời.'}</span>
             </label>
             <button disabled={!canSend} onClick={() => void run(true)}>
-              {busy ? 'Đang chờ kết quả…' : 'Gửi yêu cầu AI review'}
+              {busy ? 'Đang chờ kết quả…' : seconds > 0 ? `Thử lại sau ${seconds} giây`
+                : retry ? 'Thử lại AI review' : 'Gửi yêu cầu AI review'}
             </button>
+            {retry && <p className="muted" role="status">Đã giữ đoạn mã và xác nhận của bạn. Chỉ gửi lại khi bạn bấm thử lại.</p>}
           </>}
         </div>
       )}
       <Failure message={error} />
-      {result && preview && <ReviewResult root={root} value={result} metrics={preview.context.metrics} />}
+      {error && preview?.localAnalysis && <p className="explain" role="status">
+        Bạn vẫn có thể xem phân tích tĩnh phía trên hoặc chọn lại đoạn mã.
+      </p>}
+      {result && preview && <ReviewResult location={location} value={result} context={preview.context} />}
     </>
   )
 }
@@ -191,7 +224,14 @@ function EvidenceLink({ id }: { id: string }) {
   return <button className="text-button" onClick={() => focusRegion(`review-${id}`)}>{id} ↑</button>
 }
 
-function ReviewResult({ root, value, metrics }: { root: string; value: Row; metrics: Row }) {
+function ReviewResult({ location, value, context }: { location: SourceLocation; value: Row; context: Preview['context'] }) {
+  const { metrics, excerpts } = context
+  const root = location.root
+  const report = value.result as Findings
+  if (Array.isArray(report.findings)) return (
+    <FindingReport location={location} excerpt={excerpts[0]?.content ?? ''} value={report} reviewId={String(value.reviewId ?? '')}
+      metadata={value.metadata as Row} />
+  )
   const checked = (value.metadata as Row | undefined)?.checkedMetricClaims
   const output = value.result as {
     riskSummary?: string
@@ -250,44 +290,5 @@ function ReviewResult({ root, value, metrics }: { root: string; value: Row; metr
         <Json value={value.metadata} />
       </details>
     </article>
-  )
-}
-
-const ratings = [
-  ['HELPFUL', 'Hữu ích'],
-  ['INACCURATE', 'Chưa chính xác'],
-  ['NEEDS_CONTEXT', 'Thiếu ngữ cảnh'],
-] as const
-
-function ReviewFeedback({ path }: { path: string }) {
-  const [rating, setRating] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  async function rate(next: string) {
-    if (saving || next === rating) return
-    setSaving(true)
-    setError('')
-    try {
-      await send(path, 'PUT', { rating: next })
-      setRating(next)
-    } catch {
-      setError('Chưa lưu được đánh giá. Hãy chọn lại để thử lần nữa.')
-    } finally {
-      setSaving(false)
-    }
-  }
-  return (
-    <section className="review-feedback" aria-label="Đánh giá kết quả AI">
-      <h4>Bạn thấy nhận xét này thế nào?</h4>
-      <div>
-        {ratings.map(([key, title]) => (
-          <button key={key} className="secondary" aria-pressed={rating === key}
-            disabled={saving} onClick={() => void rate(key)}>{title}</button>
-        ))}
-      </div>
-      {error ? <p role="alert" className="invalid">{error}</p> :
-        <small role="status">{saving ? 'Đang lưu…' : rating ? 'Đã lưu. Bạn có thể đổi đánh giá.' :
-          'Chỉ lưu lựa chọn của bạn. Không gửi lại mã đến AI.'}</small>}
-    </section>
   )
 }

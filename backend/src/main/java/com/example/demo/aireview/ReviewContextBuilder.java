@@ -33,6 +33,9 @@ public class ReviewContextBuilder {
         this.db = db; this.cache = Path.of(cache).toAbsolutePath().normalize(); this.publicCheck = publicCheck;
     }
     public VerifiedReviewContext build(long snapshot, long file, int start, int end) {
+        return build(snapshot, file, start, end, Version.AUTO);
+    }
+    public VerifiedReviewContext build(long snapshot, long file, int start, int end, Version version) {
         if (start < 1 || end < start || (long)end - start >= MAX_LINES_PER_SECTION) throw fail(HttpStatus.BAD_REQUEST, "INVALID_SELECTION");
         var row = checkedFile(snapshot, file);
         long repo = ((Number)row.get("repository_id")).longValue();
@@ -42,13 +45,15 @@ public class ReviewContextBuilder {
         var evidence = new LinkedHashMap<String,EvidenceReference>();
         evidence.put("E1",new EvidenceReference("E1","SNAPSHOT_METRICS","Measured metrics in the selected observation window",sha,path));
         evidence.put("E2",new EvidenceReference("E2","SOURCE_EXCERPT","Source lines "+start+"–"+end+" at snapshot HEAD",sha,path));
+        var selected = new SourceExcerpt(sha,path,start,end,source);
+        var analysis = version.usesAnalysis() ? ReviewAnalysis.analyze(selected, metrics, version) : null;
         var raw = new VerifiedReviewContext(UUID.randomUUID().toString(),String.valueOf(repo),String.valueOf(snapshot),String.valueOf(file),sha,(String)row.get("config_hash"),
             new Window(((Timestamp)row.get("window_start")).toInstant(),((Timestamp)row.get("window_end")).toInstant()),metrics,null,
-            List.of(new SourceExcerpt(sha,path,start,end,source)),evidence,null,null);
+            List.of(selected),evidence,null,null,analysis);
         return withConsent(raw,null,computeContextHash(raw));
     }
     public static VerifiedReviewContext withConsent(VerifiedReviewContext c, ConsentReceipt receipt, String hash) {
-        return new VerifiedReviewContext(c.reviewId(),c.repositoryId(),c.snapshotId(),c.fileId(),c.headSha(),c.configHash(),c.observationWindow(),c.metrics(),c.diff(),c.excerpts(),c.evidenceAllowlist(),receipt,hash);
+        return new VerifiedReviewContext(c.reviewId(),c.repositoryId(),c.snapshotId(),c.fileId(),c.headSha(),c.configHash(),c.observationWindow(),c.metrics(),c.diff(),c.excerpts(),c.evidenceAllowlist(),receipt,hash,c.analysis());
     }
     private Map<String,Object> checkedFile(long snapshot, long file) {
         var rows = db.queryForList("SELECT s.repository_id,s.head_sha,s.config_hash,s.window_start,s.window_end,r.url,f.* FROM analysis_snapshot s JOIN tracked_repository r ON r.id=s.repository_id JOIN file_metric f ON f.snapshot_id=s.id WHERE s.id=? AND f.file_id=?", snapshot, file);

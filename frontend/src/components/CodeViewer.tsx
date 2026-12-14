@@ -6,15 +6,17 @@ import './CodeViewer.css'
 
 export type LineRange = { start: number; end: number }
 type Source = { headSha: string; path: string; lineCount: number; content: string }
-type Props = {
+export type SourceLocation = {
   root: string
   sha: string
   path: string
   url: string
-  range?: LineRange
-  select: (value?: LineRange) => void
-  review: () => void
 }
+
+type Props = SourceLocation & (
+  | { inspect: true; range: LineRange; select?: never; review?: never }
+  | { inspect?: false; range?: LineRange; select: (value?: LineRange) => void; review: () => void }
+)
 
 const PAGE = 100
 
@@ -38,7 +40,7 @@ export function CodeViewer(props: Props) {
   return <Reader {...props} source={data} />
 }
 
-function Reader({ source, range, select, review }: Props & { source: Source }) {
+function Reader({ source, range, select, review, inspect }: Props & { source: Source }) {
   const lines = useMemo(() => source.content.split('\n'), [source.content])
   const [target, setTarget] = useState(Math.min(range?.start ?? 1, lines.length))
   const [jump, setJump] = useState('')
@@ -121,6 +123,7 @@ function Reader({ source, range, select, review }: Props & { source: Source }) {
   }
 
   function choose(n: number, shift: boolean) {
+    if (!select) return
     const origin = anchor ?? (shift ? range?.start : undefined)
     setMessage('')
     if (origin == null) {
@@ -151,9 +154,9 @@ function Reader({ source, range, select, review }: Props & { source: Source }) {
           <button className="text-button" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
             {wrap ? 'Không ngắt dòng' : 'Ngắt dòng'}
           </button>
-          <button ref={expandButton} className="text-button" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
+          {!inspect && <button ref={expandButton} className="text-button" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
             {expanded ? 'Thu nhỏ' : 'Mở rộng'}
-          </button>
+          </button>}
         </div>
       </div>
       {searching ? (
@@ -181,7 +184,7 @@ function Reader({ source, range, select, review }: Props & { source: Source }) {
       </div>}
       <p className="reader-hint" aria-live="polite">
         {matches && (matches.length ? `Kết quả ${hit + 1}/${matches.length} · dòng ${target}. ` : 'Không tìm thấy trong file. ')}
-        {anchor != null ? `Đã chọn dòng ${anchor}. Chạm dòng cuối hoặc review một dòng.`
+        {inspect ? `Dòng ${range.start} là dẫn chứng cho nhận xét này.` : anchor != null ? `Đã chọn dòng ${anchor}. Chạm dòng cuối hoặc review một dòng.`
           : searching ? 'Tìm mã không làm thay đổi vùng chọn.' : 'Chạm dòng đầu và dòng cuối. Có thể chọn ngược hoặc qua trang.'}
       </p>
       <div ref={scroller} className={`source-lines${wrap ? '' : ' nowrap'}`}
@@ -190,30 +193,39 @@ function Reader({ source, range, select, review }: Props & { source: Source }) {
         {colored.map((pieces, i) => {
           const n = first + i + 1
           const selected = range && range.start <= n && n <= range.end
+          const body = <>
+            <span className="line-number">{n}</span>
+            <code id={`code-line-${n}`}>{pieces}</code>
+          </>
+          const className = `source-line${n === target ? ' target' : ''}${n === matches?.[hit] ? ' found' : ''}`
+          if (inspect) return (
+            <div key={n} data-line={n} className={className} data-reference={!!selected}>{body}</div>
+          )
           return (
             <button type="button" key={n} data-line={n} aria-label={`Dòng ${n}`}
               aria-describedby={`code-line-${n}`} aria-pressed={!!selected}
-              className={`source-line${n === target ? ' target' : ''}${n === matches?.[hit] ? ' found' : ''}`}
+              className={className}
               onClick={e => choose(n, e.shiftKey)}>
-              <span className="line-number">{n}</span>
-              <code id={`code-line-${n}`}>{pieces}</code>
+              {body}
             </button>
           )
         })}
       </div>
-      <div className="selection-bar">
-        <div role="status">
-          <strong>{range ? (count === 1 ? `Dòng ${range.start}` : `Dòng ${range.start}–${range.end}`) : 'Chưa chọn dòng'}</strong>
-          <small>{range ? `${count}/200 dòng · ${bytes}/8192 byte` : 'Tối đa 200 dòng và 8 KB'}</small>
+      {!inspect && <>
+        <div className="selection-bar">
+          <div role="status">
+            <strong>{range ? (count === 1 ? `Dòng ${range.start}` : `Dòng ${range.start}–${range.end}`) : 'Chưa chọn dòng'}</strong>
+            <small>{range ? `${count}/200 dòng · ${bytes}/8192 byte` : 'Tối đa 200 dòng và 8 KB'}</small>
+          </div>
+          {range && <button className="text-button" onClick={() => {
+            setMessage(''); setAnchor(undefined); select()
+          }}>Xóa</button>}
+          <button disabled={!valid || !!message} onClick={review}>AI Review →</button>
         </div>
-        {range && <button className="text-button" onClick={() => {
-          setMessage(''); setAnchor(undefined); select()
-        }}>Xóa</button>}
-        <button disabled={!valid || !!message} onClick={review}>AI Review →</button>
-      </div>
-      {range && range.end > lines.length && <p role="alert" className="invalid">Vùng đã chọn vượt quá số dòng của file. Vui lòng chọn lại.</p>}
-      {(message || bytes > 8192) && <p className="invalid" role="alert">{message || 'Đoạn mã vượt 8 KB. Hãy chọn ít dòng hơn.'}</p>}
-      <p className="muted">Chỉ gửi mã đến AI sau khi bạn xem trước và đồng ý.</p>
+        {range && range.end > lines.length && <p role="alert" className="invalid">Vùng đã chọn vượt quá số dòng của file. Vui lòng chọn lại.</p>}
+        {(message || bytes > 8192) && <p className="invalid" role="alert">{message || 'Đoạn mã vượt 8 KB. Hãy chọn ít dòng hơn.'}</p>}
+        <p className="muted">Chỉ gửi mã đến AI sau khi bạn xem trước và đồng ý.</p>
+      </>}
     </div>
   )
 }

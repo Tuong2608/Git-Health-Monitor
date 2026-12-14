@@ -16,9 +16,7 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Advisory LLM code-review engine implementing the Week 5/7 specification in
- * {@code docs/ai-review-scope.md}, {@code docs/prompts/ai-review-v1.md}, and
- * {@code docs/schemas/ai-review-output.schema.json}.
+ * Advisory Java review. AUTO uses V5.1 for checkable predicates and V5 otherwise. Fixed versions support paired evaluation.
  *
  * <p>No fake provider is registered in the Spring runtime. Provider execution is
  * invoked strictly behind explicit consent, secret scanning, byte/line budgets,
@@ -85,6 +83,9 @@ public final class LlmReviewService {
         DEADLINE_EXCEEDED,
         CANCELLED,
         PROVIDER_FAILED,
+        PROVIDER_RATE_LIMITED,
+        PROVIDER_CONFIGURATION,
+        PROVIDER_UNAVAILABLE,
         INVALID_OUTPUT,
         INVALID_EVIDENCE,
         METRIC_MISMATCH
@@ -124,7 +125,16 @@ public final class LlmReviewService {
             List<SourceExcerpt> excerpts,
             Map<String, EvidenceReference> evidenceAllowlist,
             ConsentReceipt consent,
-            String contextHash) {
+            String contextHash,
+            ReviewAnalysis analysis) {
+        public VerifiedReviewContext(String reviewId, String repositoryId, String snapshotId, String fileId,
+                                     String headSha, String configHash, Window window, MetricEvidence metrics,
+                                     DiffEvidence diff, List<SourceExcerpt> excerpts,
+                                     Map<String, EvidenceReference> evidence, ConsentReceipt consent, String hash) {
+            this(reviewId, repositoryId, snapshotId, fileId, headSha, configHash, window, metrics,
+                    diff, excerpts, evidence, consent, hash, null);
+        }
+
         public VerifiedReviewContext {
             excerpts = excerpts == null ? List.of() : List.copyOf(excerpts);
             evidenceAllowlist = evidenceAllowlist == null
@@ -173,12 +183,24 @@ public final class LlmReviewService {
         }
     }
 
+    public enum Version {
+        V3, V4, V5, V51, AUTO;
+        boolean usesAnalysis() { return this == V5 || this == V51 || this == AUTO; }
+
+        Version resolve(ReviewAnalysis analysis) {
+            if (this != AUTO) return this;
+            return analysis != null && analysis.hasProbes() ? V51 : V5;
+        }
+    }
+
+    public sealed interface Report permits ReviewOutput, ReviewV4, ReviewV5 {}
+
     public record ReviewOutput(
             String riskSummary,
             List<Evidence> evidence,
             List<Advice> reviewChecklist,
             List<Advice> refactorSuggestions,
-            List<String> limitations) {
+            List<String> limitations) implements Report {
         public ReviewOutput {
             evidence = List.copyOf(evidence);
             reviewChecklist = List.copyOf(reviewChecklist);
@@ -200,14 +222,19 @@ public final class LlmReviewService {
             Integer inputTokens,
             Integer outputTokens,
             int checkedMetricClaims,
+            int findingCount,
+            int providerAttempts,
             boolean aiGenerated) {}
 
     public sealed interface ReviewOutcome permits Success, Failure {}
 
-    public record Success(ReviewOutput output, ReviewMetadata metadata) implements ReviewOutcome {}
+    public record Success(Report output, ReviewMetadata metadata) implements ReviewOutcome {}
 
-    public record Failure(ReviewError code, boolean userMayRetry) implements ReviewOutcome {}
+    public record Failure(ReviewError code, boolean userMayRetry, int retryAfterSeconds) implements ReviewOutcome {
+        public Failure(ReviewError code, boolean userMayRetry) { this(code, userMayRetry, 0); }
+    }
 
+    private final Version version;
     private final LLMProviderAdapter provider;
     private final Semaphore serverSlots;
     private final Set<String> activeRepositories = ConcurrentHashMap.newKeySet();
@@ -215,10 +242,19 @@ public final class LlmReviewService {
     private final int maxRequestsPerMinute;
 
     public LlmReviewService(LLMProviderAdapter provider) {
-        this(provider, 2, 5);
+        this(Version.AUTO, provider, 2, 5);
+    }
+
+    public LlmReviewService(Version version, LLMProviderAdapter provider) {
+        this(version, provider, 2, 5);
     }
 
     public LlmReviewService(LLMProviderAdapter provider, int maxConcurrentServerWide, int maxRequestsPerMinute) {
+        this(Version.AUTO, provider, maxConcurrentServerWide, maxRequestsPerMinute);
+    }
+
+    LlmReviewService(Version version, LLMProviderAdapter provider, int maxConcurrentServerWide, int maxRequestsPerMinute) {
+        this.version = Objects.requireNonNull(version);
         this.provider = Objects.requireNonNull(provider, "provider");
         this.serverSlots = new Semaphore(maxConcurrentServerWide);
         this.maxRequestsPerMinute = maxRequestsPerMinute;
@@ -289,7 +325,17 @@ public final class LlmReviewService {
             return new Failure(ReviewError.CONTEXT_TOO_LARGE, false);
         }
 
-        RenderedPrompt prompt = renderPrompt(canonicalContextJson);
+        Version selected = version.resolve(context.analysis());
+        if (selected.usesAnalysis() != (context.analysis() != null)
+                || context.analysis() != null && context.analysis().indexed() != (selected == Version.V51))
+            return new Failure(ReviewError.CONSENT_REQUIRED, false);
+        RenderedPrompt prompt = switch (selected) {
+            case AUTO -> throw new IllegalStateException("Unresolved review version");
+            case V3 -> renderPrompt(canonicalContextJson);
+            case V4 -> ReviewV4.prompt(canonicalContextJson);
+            case V5 -> ReviewV5.prompt(canonicalContextJson);
+            case V51 -> ReviewV51.prompt(canonicalContextJson);
+        };
         if (prompt.estimatedInputTokens() + budget.maxOutputTokens() > budget.maxInputTokens()) {
             return new Failure(ReviewError.CONTEXT_TOO_LARGE, false);
         }
@@ -308,7 +354,21 @@ public final class LlmReviewService {
                 return new Failure(ReviewError.DEADLINE_EXCEEDED, true);
             }
 
-            ProviderResponse response = provider.generate(prompt, budget);
+            ProviderResponse response;
+            int attempts = 1;
+            try {
+                response = provider.generate(prompt, budget);
+            } catch (GitIngestion.ExtractionException first) {
+                // Retry once on a transient upstream status. Keep the slot, deadline and per-minute limit.
+                if (!version.usesAnalysis() || !transientStatus(first.getMessage())
+                        || !Instant.now().plusMillis(2500).isBefore(budget.deadline())) throw first;
+                if (cancelled(budget)) return new Failure(ReviewError.CANCELLED, true);
+                Thread.sleep(600);
+                if (cancelled(budget)) return new Failure(ReviewError.CANCELLED, true);
+                if (!Instant.now().plusSeconds(1).isBefore(budget.deadline()) || !reserveRetry()) throw first;
+                attempts++;
+                response = provider.generate(prompt, budget);
+            }
 
             if (budget.cancellation() != null && budget.cancellation().isCancelled()) {
                 return new Failure(ReviewError.CANCELLED, true);
@@ -325,7 +385,10 @@ public final class LlmReviewService {
             }
 
             return validateAndBuildOutcome(
-                    response, context, prompt, computedContextHash, started);
+                    response, context, prompt, computedContextHash, started, attempts);
+        } catch (HttpLlmProviderAdapter.RetryLater e) {
+            return new Failure(e.status == 429 ? ReviewError.PROVIDER_RATE_LIMITED : ReviewError.PROVIDER_UNAVAILABLE,
+                    true, e.seconds);
         } catch (GitIngestion.ExtractionException e) {
             if ("DEADLINE_EXCEEDED".equals(e.getMessage())) {
                 return new Failure(ReviewError.DEADLINE_EXCEEDED, true);
@@ -333,12 +396,42 @@ public final class LlmReviewService {
             if ("CANCELLED".equals(e.getMessage())) {
                 return new Failure(ReviewError.CANCELLED, true);
             }
+            if (version.usesAnalysis()) {
+                String message = Objects.toString(e.getMessage(), "");
+                if (message.equals("PROVIDER_HTTP_429")) return new Failure(ReviewError.PROVIDER_RATE_LIMITED, true);
+                if (Set.of("PROVIDER_HTTP_401", "PROVIDER_HTTP_403", "PROVIDER_HTTP_402").contains(message))
+                    return new Failure(ReviewError.PROVIDER_CONFIGURATION, false);
+                if (transientStatus(message) || message.equals("PROVIDER_RETRY_LATER")) return new Failure(ReviewError.PROVIDER_UNAVAILABLE, true);
+                if (Set.of("PROVIDER_INVALID_ENVELOPE", "PROVIDER_OUTPUT_TOO_LARGE", "PROVIDER_RESPONSE_TOO_LARGE")
+                        .contains(message)) return new Failure(ReviewError.INVALID_OUTPUT, false);
+            }
             return new Failure(ReviewError.PROVIDER_FAILED, true);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Failure(ReviewError.CANCELLED, true);
         } catch (Exception e) {
             return new Failure(ReviewError.PROVIDER_FAILED, true);
         } finally {
             releaseQuota(repoKey);
         }
+    }
+
+    private static boolean transientStatus(String code) {
+        return code != null && Set.of("PROVIDER_HTTP_408", "PROVIDER_HTTP_500", "PROVIDER_HTTP_502",
+                "PROVIDER_HTTP_503", "PROVIDER_HTTP_504").contains(code);
+    }
+
+    private static boolean cancelled(ReviewBudget budget) {
+        return Thread.currentThread().isInterrupted()
+                || budget.cancellation() != null && budget.cancellation().isCancelled();
+    }
+
+    private synchronized boolean reserveRetry() {
+        Instant now = Instant.now();
+        pruneRequests(now);
+        if (recentRequests.size() >= maxRequestsPerMinute) return false;
+        recentRequests.addLast(now);
+        return true;
     }
 
     public static String computeContextHash(VerifiedReviewContext context) {
@@ -364,6 +457,7 @@ public final class LlmReviewService {
         root.put("diff", c.diff());
         root.put("excerpts", c.excerpts());
         root.put("evidenceAllowlist", c.evidenceAllowlist());
+        if (c.analysis() != null) root.put("analysis", c.analysis().hints());
         return STRICT_JSON.writeValueAsString(root);
     }
 
@@ -425,7 +519,7 @@ public final class LlmReviewService {
             VerifiedReviewContext context,
             RenderedPrompt prompt,
             String contextHash,
-            Instant started) {
+            Instant started, int attempts) {
         String raw = response.rawJson().strip();
         if (!raw.startsWith("{") || !raw.endsWith("}")) {
             return new Failure(ReviewError.INVALID_OUTPUT, false);
@@ -443,6 +537,16 @@ public final class LlmReviewService {
 
         if (!root.isObject()) {
             return new Failure(ReviewError.INVALID_OUTPUT, false);
+        }
+        if (ReviewV4.VERSION.equals(prompt.promptVersion()) || ReviewV5.VERSION.equals(prompt.promptVersion())
+                || ReviewV51.VERSION.equals(prompt.promptVersion())) {
+            try {
+                var output = ReviewV4.parse(root, context);
+                Report verified = context.analysis() == null ? output : ReviewV5.verify(output, context.analysis());
+                return success(verified, output.checkedClaims(context.metrics()), response, context, prompt, contextHash, started, attempts);
+            } catch (ReviewV4.Invalid e) {
+                return new Failure(e.error, false);
+            }
         }
         Set<String> expectedTopKeys = Set.of(
                 "riskSummary", "evidence", "reviewChecklist", "refactorSuggestions", "limitations");
@@ -512,7 +616,12 @@ public final class LlmReviewService {
         }
 
         var output = new ReviewOutput(riskSummary, evidenceList, checklist, suggestions, limitations);
-        int checked = MetricClaims.check(output, context.metrics());
+        return success(output, MetricClaims.check(output, context.metrics()), response, context, prompt, contextHash, started, attempts);
+    }
+
+    private static ReviewOutcome success(Report output, int checked, ProviderResponse response,
+                                         VerifiedReviewContext context, RenderedPrompt prompt,
+                                         String contextHash, Instant started, int attempts) {
         if (checked < 0) return new Failure(ReviewError.METRIC_MISMATCH, false);
 
         long latencyMillis = Math.max(0L, Duration.between(started, Instant.now()).toMillis());
@@ -529,6 +638,9 @@ public final class LlmReviewService {
                 response.inputTokens(),
                 response.outputTokens(),
                 checked,
+                output instanceof ReviewV5 v5 ? v5.findings().size()
+                        : output instanceof ReviewV4 v4 ? v4.findings().size() : 0,
+                attempts,
                 true);
 
         return new Success(output, metadata);
@@ -586,12 +698,16 @@ public final class LlmReviewService {
         return s;
     }
 
-    private synchronized boolean acquireQuota(String repoKey) {
-        Instant now = Instant.now();
+    private void pruneRequests(Instant now) {
         Instant cutoff = now.minusSeconds(60);
         while (!recentRequests.isEmpty() && recentRequests.peekFirst().isBefore(cutoff)) {
             recentRequests.removeFirst();
         }
+    }
+
+    private synchronized boolean acquireQuota(String repoKey) {
+        Instant now = Instant.now();
+        pruneRequests(now);
         if (recentRequests.size() >= maxRequestsPerMinute) {
             return false;
         }

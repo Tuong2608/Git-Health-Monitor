@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 import statistics
 import time
@@ -90,8 +91,117 @@ def _check_advice_items(
     return allow_ok
 
 
-def validate_review_output(result: object, allowlist_keys: set[str]) -> tuple[bool, bool, list[str]]:
-    """Validate strict 5-key JSON schema and evidenceAllowlist grounding constraints."""
+def _validate_v4(result, allowed, excerpt, *, with_predictions=False):
+    """Check the returned report (including server-resolved anchors), not the raw model envelope."""
+    errors = []
+    allow_ok = True
+    if set(result) != {"riskSummary", "limitations", "findings", "omittedCount"}:
+        return False, False, ["V4 top-level keys mismatch"]
+    schema_file = Path(__file__).resolve().parents[2] / "backend/src/main/resources/ai-review-output-v4.schema.json"
+    schema = json.loads(schema_file.read_text(encoding="utf-8"))["properties"]
+
+    def valid(value, rule):
+        if "enum" in rule:
+            return value in rule["enum"]
+        if rule["type"] == "string":
+            return isinstance(value, str) and bool(value.strip()) and rule["minLength"] <= len(value) <= rule["maxLength"]
+        if rule["type"] == "array":
+            return (isinstance(value, list) and rule["minItems"] <= len(value) <= rule["maxItems"]
+                    and all(valid(entry, rule["items"]) for entry in value))
+        props = rule["properties"]
+        return (isinstance(value, dict) and set(value) == set(props)
+                and all(valid(value[k], prop) for k, prop in props.items()))
+
+    for field in ("riskSummary", "limitations"):
+        if not valid(result[field], schema[field]):
+            errors.append(field + " invalid")
+    findings = result["findings"]
+    count = result["omittedCount"]
+    if not isinstance(findings, list) or type(count) is not int or count < 0 or len(findings) + count > 3:
+        return False, False, errors + ["V4 finding count invalid"]
+    for n, item in enumerate(findings):
+        if not isinstance(item, dict):
+            return False, False, errors + ["V4 finding invalid"]
+        fields = {k: v for k, v in item.items() if k not in ("startLine", "endLine")}
+        if with_predictions and isinstance(fields.get("testCases"), list):
+            tests = fields["testCases"]
+            if any(isinstance(t, dict) and t.get("conditionTrue") is not None
+                   and type(t["conditionTrue"]) is not bool for t in tests):
+                errors.append(f"findings[{n}] invalid prediction")
+            fields["testCases"] = [{k: v for k, v in t.items() if k != "conditionTrue"}
+                                   if isinstance(t, dict) else t for t in tests]
+        if not valid(fields, schema["findings"]["items"]):
+            errors.append(f"findings[{n}] invalid fields")
+        ids = item.get("evidenceIds")
+        if (not isinstance(ids, list) or "E2" not in ids or
+                not all(isinstance(i, str) and i in allowed for i in ids) or len(ids) != len(set(ids))):
+            errors.append(f"findings[{n}] invalid references")
+            allow_ok = False
+        line, ref = item.get("startLine"), item.get("codeReference")
+        if (type(line) is not int or line != item.get("endLine") or line < 1 or not isinstance(ref, str)
+                or not isinstance(excerpt, dict) or type(excerpt.get("startLine")) is not int
+                or not isinstance(excerpt.get("content"), str)):
+            errors.append(f"findings[{n}] missing location")
+            allow_ok = False
+            continue
+        offset = line - excerpt["startLine"]
+        lines = excerpt["content"].split("\n")
+        if not (0 <= offset < len(lines) and ref in lines[offset] and excerpt["content"].count(ref) == 1):
+            errors.append(f"findings[{n}] source mismatch")
+            allow_ok = False
+    return not errors, allow_ok, errors
+
+
+def _validate_v5(result, allowed, excerpt):
+    base = {k: v for k, v in result.items() if k not in ("analysis", "checks")}
+    valid, allow, errors = _validate_v4(base, allowed, excerpt, with_predictions=True)
+    if not valid:
+        return False, allow, errors
+    analysis, checks = result.get("analysis"), result.get("checks")
+    if (not isinstance(analysis, dict) or analysis.get("status") not in ("PARSED", "INCOMPLETE", "UNSUPPORTED")
+            or not isinstance(analysis.get("branches"), list) or not isinstance(checks, list)
+            or len(checks) != len(base["findings"])):
+        return False, allow, ["V5 analysis or checks invalid"]
+    branches = analysis["branches"]
+    probes = {(b.get("line"), b.get("condition"), p.get("input")): p["entersThen"]
+              for b in branches if isinstance(b, dict) and type(b.get("line")) is int
+              and isinstance(b.get("condition"), str) and isinstance(b.get("probes"), list)
+              for p in b["probes"] if isinstance(p, dict) and isinstance(p.get("input"), str)
+              and type(p.get("entersThen")) is bool}
+    for finding, check in zip(base["findings"], checks):
+        if (not isinstance(check, dict) or not isinstance(check.get("cases"), list)
+                or len(check["cases"]) != len(finding["testCases"])):
+            return False, allow, ["V5 case count mismatch"]
+        expected = []
+        for test, case in zip(finding["testCases"], check["cases"]):
+            ref = finding["codeReference"]
+            ref = next((b["condition"] for b in branches if isinstance(b, dict)
+                        and b.get("line") == finding["startLine"] and isinstance(b.get("condition"), str)
+                        and re.fullmatch(r"if\s*\(\s*" + re.escape(b["condition"]) + r"\s*\)\s*\{?", ref)), ref)
+            probe = probes.get((finding["startLine"], ref, test["input"]))
+            verdict = "UNVERIFIED"
+            prediction = test.get("conditionTrue")
+            if prediction is None and test["expected"] in ("THEN", "SKIP"):
+                prediction = test["expected"] == "THEN"
+            if probe is not None and prediction is not None:
+                verdict = "VERIFIED" if prediction == probe else "CONTRADICTED"
+            if (not isinstance(case, dict) or case.get("verdict") != verdict
+                    or not isinstance(case.get("explanation"), str)):
+                errors.append("V5 case verdict mismatch")
+            expected.append(verdict)
+        overall = ("CONTRADICTED" if "CONTRADICTED" in expected else
+                   "UNVERIFIED" if "UNVERIFIED" in expected else "VERIFIED")
+        if check.get("verdict") != overall:
+            errors.append("V5 finding verdict mismatch")
+    return not errors, allow, errors
+
+
+def validate_review_output(result: object, allowlist_keys: set[str], excerpt=None) -> tuple[bool, bool, list[str]]:
+    """Validate V3 advice, V4 anchors and V5 case-to-probe consistency."""
+    if isinstance(result, dict) and ("checks" in result or "analysis" in result):
+        return _validate_v5(result, allowlist_keys, excerpt)
+    if isinstance(result, dict) and "findings" in result:
+        return _validate_v4(result, allowlist_keys, excerpt)
     errors: list[str] = []
     if not isinstance(result, dict) or set(result.keys()) != EXPECTED_TOP_KEYS:
         errors.append("top-level keys mismatch")
@@ -336,7 +446,8 @@ def run_benchmark(
                 if st_rev == 200 and isinstance(rev_body, dict):
                     review_latencies.append(ms_rev)
                     schema_ok, allow_ok, val_errors = validate_review_output(
-                        rev_body.get("result"), allow_keys
+                        rev_body.get("result"), allow_keys,
+                        ((prev_body.get("context") or {}).get("excerpts") or [None])[0],
                     )
                     if schema_ok:
                         schema_passes += 1

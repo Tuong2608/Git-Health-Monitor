@@ -145,7 +145,8 @@ export function FileDetail({ snapshot, repository, file, rank, section, open, op
         )}
         {section === 'code' && <CodeViewer root={root} sha={snapshot.headSha} path={data.pathAtSnapshot}
           url={repository.url} range={range} select={setRange} review={() => switchTo('ai')} />}
-        {section === 'ai' && <AiReview root={root} initial={range} onSelect={setRange} onCode={() => switchTo('code')} />}
+        {section === 'ai' && <AiReview root={root} location={{ root, sha: snapshot.headSha, path: data.pathAtSnapshot, url: repository.url }}
+          initial={range} onSelect={setRange} onCode={() => switchTo('code')} />}
       </>}
     </section>
   )

@@ -14,10 +14,13 @@ export class ApiError extends Error {
   readonly code: string
   readonly status: number
 
-  constructor(status: number, code: string, message: string) {
+  readonly retryAfterSeconds: number
+
+  constructor(status: number, code: string, message: string, retryAfterSeconds = 0) {
     super(message)
     this.code = code
     this.status = status
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -32,7 +35,7 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
     throw new Error(`Không kết nối được máy chủ hoặc đã quá ${timeoutMs / 1000} giây. Hãy thử lại.`, { cause: error })
   }
   if (!response.ok) {
-    const problem = await response.json().catch(() => ({})) as { detail?: string; code?: string }
+    const problem = await response.json().catch(() => ({})) as { detail?: string; code?: string; retryAfterSeconds?: number }
     const messages: Record<string, string> = {
       ACTIVE_JOB_EXISTS: 'Kho này đang được phân tích. Hãy xem tiến độ trong lịch sử.',
       QUEUE_FULL: 'Hàng đợi đã đầy. Hãy thử lại sau.',
@@ -55,13 +58,18 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
       INVALID_OUTPUT: 'Đầu ra AI không hợp lệ nên chưa được hiển thị.',
       METRIC_MISMATCH: 'AI trích sai số đo hoặc nêu số liệu chưa có trong snapshot. Kết quả đã bị loại. Bạn có thể kiểm tra chỉ số ở E1.',
       INVALID_EVIDENCE: 'AI dẫn bằng chứng ngoài dữ liệu được cung cấp nên kết quả bị từ chối.',
+      PROVIDER_RATE_LIMITED: 'Nhà cung cấp đã giới hạn lượt gọi. Hãy thử lại sau.',
+      PROVIDER_CONFIGURATION: 'Kiểm tra cấu hình và hạn mức tài khoản của nhà cung cấp AI.',
+      PROVIDER_UNAVAILABLE: 'Dịch vụ AI đang tạm gián đoạn. Hãy thử lại sau.',
       PROVIDER_FAILED: 'Nhà cung cấp AI chưa trả kết quả hợp lệ.',
       SNAPSHOTS_NOT_COMPARABLE_CONFIG: 'Hai snapshot khác cấu hình hoặc độ dài cửa sổ, không thể tính chênh lệch.',
       SNAPSHOTS_NOT_COMPARABLE_COVERAGE: 'Dữ liệu chưa đầy đủ để so sánh hai snapshot.',
     }
     const fallback = response.status === 403 ? 'Máy chủ từ chối yêu cầu. Kiểm tra quyền đăng ký và cấu hình origin.' : `Yêu cầu thất bại (${response.status}).`
     const code = problem.code ?? problem.detail ?? ''
-    throw new ApiError(response.status, code, messages[code] ?? problem.detail ?? fallback)
+    const delay = Number(problem.retryAfterSeconds ?? response.headers.get('Retry-After'))
+    throw new ApiError(response.status, code, messages[code] ?? problem.detail ?? fallback,
+      Number.isSafeInteger(delay) && delay > 0 && delay <= 2147483647 ? delay : 0)
   }
   return response.json() as Promise<T>
 }

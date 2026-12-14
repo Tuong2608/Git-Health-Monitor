@@ -22,6 +22,15 @@ final class MetricClaims {
 
     /** A negative result rejects the entire response, including claims about missing measurements. */
     static int check(ReviewOutput output, MetricEvidence m) {
+        List<String> fields = new ArrayList<>(output.limitations());
+        fields.add(output.riskSummary());
+        output.evidence().forEach(e -> fields.add(e.explanation()));
+        output.reviewChecklist().forEach(a -> fields.add(a.text()));
+        output.refactorSuggestions().forEach(a -> fields.add(a.text()));
+        return checkFields(fields, m);
+    }
+
+    static int checkFields(List<String> fields, MetricEvidence m) {
         var rules = new ArrayList<Rule>();
         rules.add(named("hotspot(?:[ _-]?score)?|điểm nóng", m == null ? null : m.hotspotScore(), true, false));
         rules.add(named("max[ _-]?ccn|ccn (?:lớn nhất|cao nhất|tối đa|max)", m == null ? null : m.maxCcn(), false, true));
@@ -35,11 +44,6 @@ final class MetricClaims {
         rules.add(new Rule(Pattern.compile("(?<![\\d.,])" + VALUE +
                 "\\s+(?:lần sửa|lần thay đổi|commits? (?:sửa|thay đổi))\\b", FLAGS), frequency, false, true));
 
-        List<String> fields = new ArrayList<>(output.limitations());
-        fields.add(output.riskSummary());
-        output.evidence().forEach(e -> fields.add(e.explanation()));
-        output.reviewChecklist().forEach(a -> fields.add(a.text()));
-        output.refactorSuggestions().forEach(a -> fields.add(a.text()));
         int checked = 0;
         for (String field : fields) {
             String clean = field.replace("*", "").replace("`", "").replace('\u00a0', ' ');

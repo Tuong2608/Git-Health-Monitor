@@ -46,7 +46,14 @@ class Week8IntegrationTests {
         @Bean LlmReviewService.LLMProviderAdapter provider() {return (prompt,budget)->{
             CALLS.incrementAndGet();
             if(mode.equals("timeout")) Thread.sleep(3000);
-            String json="{\"riskSummary\":\"Test advisory\",\"evidence\":[{\"evidenceId\":\"E1\",\"explanation\":\"Snapshot metric\"}],\"reviewChecklist\":[{\"text\":\"Check branches\",\"evidenceIds\":[\"E1\"]}],\"refactorSuggestions\":[],\"limitations\":[\"Test provider, not real AI\"]}";
+            String json="""
+                {"riskSummary":"Snapshot metric","findings":[{
+                 "title":"Check return","category":"LOGIC","priority":"LOW","confidence":"HIGH",
+                 "codeReference":"return 0;","observation":"A zero value can be returned",
+                 "potentialImpact":"The fallback can mask negative values","recommendation":"Check the lower bound",
+                 "testCases":[{"input":"x=-1","expected":"return 0"}],"evidenceIds":["E2"]}],
+                 "limitations":["Test provider, not real AI"]}
+                """;
             if(mode.equals("invalid")) json="{\"wrong\":true}";
             if(mode.equals("wrongMetric")) json=json.replace("Snapshot metric","Max CCN = 99");
             if(mode.equals("trailing")) json+=" {}";
@@ -133,7 +140,21 @@ class Week8IntegrationTests {
         assertThat(preview(file,5).path("contextHash").asText()).isEqualTo(p.path("contextHash").asText());
         var r=call("POST",path(file)+"/ai-reviews",selection(p.path("contextHash").asText()));assertThat(r.statusCode()).isEqualTo(200);assertThat(CALLS.get()).isEqualTo(1);
         assertThat(JSON.readTree(r.body()).path("aiGenerated").asBoolean()).isTrue();
+        assertThat(p.path("selectedVersion").asText()).isEqualTo("V5");
+        assertThat(JSON.readTree(r.body()).at("/metadata/promptVersion").asText()).isEqualTo("ai-review/v5");
+        assertThat(p.at("/context/analysis/status").asText()).isEqualTo("INCOMPLETE");
+        assertThat(JSON.readTree(r.body()).at("/result/checks/0/verdict").asText()).isEqualTo("UNVERIFIED");
+        assertThat(JSON.readTree(r.body()).at("/metadata/providerAttempts").asInt()).isOne();
+        assertThat(JSON.readTree(r.body()).at("/result/findings/0/startLine").asInt()).isEqualTo(4);
         String reviewId = JSON.readTree(r.body()).path("reviewId").asText();
+        String item = "/ai-reviews/"+reviewId+"/findings/";
+        var label = Map.of("rating","HELPFUL");
+        assertThat(call("PUT",path(file)+item+"0/feedback",label).statusCode()).isEqualTo(200);
+        assertThat(call("PUT",path(file)+item+"1/feedback",label).statusCode()).isEqualTo(404);
+        assertThat(call("PUT",path(file)+item+"-1/feedback",label).statusCode()).isEqualTo(400);
+        assertThat(call("PUT",path(secretFile)+item+"0/feedback",label).statusCode()).isEqualTo(404);
+        assertThat(call("PUT",path(file)+item+"0/feedback",Map.of("rating","BAD")).statusCode()).isEqualTo(400);
+        assertThat(call("PUT",path(file)+item+"0/feedback",Map.of("rating","INACCURATE")).statusCode()).isEqualTo(200);
         String suffix = "/ai-reviews/"+reviewId+"/feedback";
         assertThat(call("PUT",path(secretFile)+suffix,Map.of("rating","HELPFUL")).statusCode()).isEqualTo(404);
         assertThat(call("PUT",path(file)+suffix,Map.of("rating","BAD_INPUT")).statusCode()).isEqualTo(400);
@@ -147,6 +168,8 @@ class Week8IntegrationTests {
         assertThat(db.queryForObject("SELECT metadata->>'feedback' FROM ai_review_audit WHERE review_id=?",
                 String.class,reviewId)).isEqualTo("NEEDS_CONTEXT");
         assertThat(CALLS.get()).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT metadata #>> '{findingFeedback,0,rating}' FROM ai_review_audit WHERE review_id=?",
+                String.class,reviewId)).isEqualTo("INACCURATE");
         String audit=db.queryForObject("SELECT metadata::text FROM ai_review_audit WHERE review_id=?",String.class,JSON.readTree(r.body()).path("reviewId").asText());assertThat(audit).contains("contextHash").doesNotContain("calculate", "riskSummary");
     }
     @Test void noConsentAndChangedPreviewNeverCallProvider() throws Exception {

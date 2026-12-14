@@ -557,3 +557,284 @@ test('source unavailable still offers a snapshot link and manual AI selection', 
   await expect(page.getByText('Dòng 4–6', { exact: true })).toBeVisible()
   expect(requests).toHaveLength(0)
 })
+
+const firstFinding = {
+  title: 'Kiểm tra cách xử lý tổng âm',
+  category: 'VALIDATION', priority: 'MEDIUM', confidence: 'HIGH',
+  codeReference: 'total < 0', startLine: 4, endLine: 4,
+  observation: 'Hàm calculate trả về 0 khi tổng nhỏ hơn 0.',
+  potentialImpact: 'Đơn hoàn tiền có thể bị tính thành đơn không có giá trị.',
+  recommendation: 'Đối chiếu quy tắc hoàn tiền trước khi đổi điều kiện.',
+  testCases: [
+    { input: 'total = -1', expected: 'Trả về 0.' },
+    { input: 'total = 1', expected: 'Giữ nguyên giá trị 1.' },
+  ],
+  evidenceIds: ['E2'],
+}
+const secondFinding = {
+  ...firstFinding, title: 'Xác minh giá trị ngay tại biên',
+  category: 'TESTING', priority: 'LOW', codeReference: 'return total;', startLine: 7, endLine: 7,
+  observation: 'Giá trị 0 đi qua nhánh trả tổng ban đầu.',
+  testCases: [{ input: 'total = 0', expected: 'Trả về 0.' }],
+}
+
+async function openFindings(page: Page, findings = [firstFinding, secondFinding], omittedCount = 0) {
+  const requests = await openSource(page, orderSource)
+  let calls = 0
+  await page.route('**/ai-reviews', route => {
+    calls++
+    return route.fulfill({ json: {
+      reviewId: '59cac8ba-fc26-4414-aabf-239888969a63', metadata: { providerName: 'Mô phỏng', promptVersion: 'ai-review/v4' },
+      result: { riskSummary: 'Nên xác minh quy tắc hoàn tiền khi tổng âm.', findings, omittedCount,
+        limitations: ['Chưa có quy tắc nghiệp vụ cho đơn hoàn tiền.'] },
+    } })
+  })
+  await page.getByRole('button', { name: 'AI Review', exact: true }).click()
+  await page.getByRole('button', { name: 'Xem trước dữ liệu gửi' }).click()
+  await page.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Gửi yêu cầu AI review' }).click()
+  await expect(page.getByRole('heading', { name: 'Kết quả AI Review' })).toBeVisible()
+  return { requests, calls: () => calls }
+}
+
+test.describe('AI review V4', () => {
+  test.use({ hasTouch: true })
+  for (const width of [320, 375, 430, 1440]) {
+    test(`line reference returns to the same card at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 830 })
+      const { requests, calls } = await openFindings(page)
+      const card = page.locator('.finding').first()
+      await expect(page.getByText('2 điểm cần kiểm tra · 3 ca kiểm thử')).toBeVisible()
+      await card.getByText('2 ca kiểm thử đề xuất').tap()
+      await expect(card.getByText('total = -1')).toBeVisible()
+      await card.getByRole('button', { name: 'Hữu ích' }).tap()
+      await expect(card.getByText(/Đã lưu/)).toBeVisible()
+      const link = card.getByRole('button', { name: /Xem dòng 4/ })
+      await link.tap()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog).toBeVisible()
+      const target = dialog.locator('[data-reference=true]')
+      await expect(target).toHaveCount(1)
+      await expect(target).toContainText('total < 0')
+      await expect(target).toBeInViewport()
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.screenshot({ path: `test-results/line-v4-${width}.png` })
+      await dialog.getByRole('button', { name: 'Quay lại' }).tap()
+      await expect(dialog).toHaveCount(0)
+      await expect(card.getByText('total = -1')).toBeVisible()
+      await expect(card.getByRole('button', { name: 'Hữu ích' })).toHaveAttribute('aria-pressed', 'true')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.locator('.ai-result-card').screenshot({ path: `test-results/result-v4-${width}.png` })
+      const other = page.locator('.finding').nth(1)
+      await other.getByText(secondFinding.title).click()
+      await other.getByRole('button', { name: 'Thiếu ngữ cảnh' }).tap()
+      await expect(other.getByText(/Đã lưu/)).toBeVisible()
+      await other.getByRole('button', { name: /Xem dòng 7/ }).tap()
+      await expect(dialog.locator('[data-reference=true]')).toHaveAttribute('data-line', '7')
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      expect(requests.filter(r => r.path.endsWith('/feedback')).map(r => r.path)).toEqual([
+        '/api/snapshots/2/files/11/ai-reviews/59cac8ba-fc26-4414-aabf-239888969a63/findings/0/feedback',
+        '/api/snapshots/2/files/11/ai-reviews/59cac8ba-fc26-4414-aabf-239888969a63/findings/1/feedback',
+      ])
+      expect(calls()).toBe(1)
+    })
+  }
+  for (const omitted of [0, 2]) {
+    test(`distinguishes empty and filtered reports with ${omitted} omitted`, async ({ page }) => {
+      await openFindings(page, [], omitted)
+      await expect(page.getByText(omitted ? /Chưa có nhận xét đủ căn cứ/ : /AI chưa thấy điểm đáng chú ý/)).toBeVisible()
+      await expect(page.locator('.finding')).toHaveCount(0)
+      await expect(page.getByText('Nên xác minh quy tắc hoàn tiền khi tổng âm.')).toHaveCount(0)
+    })
+  }
+})
+
+test('V4 flags an exception or duration not named in E2 without inventing an assertion', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 })
+  const { calls } = await openFindings(page, [{ ...firstFinding, testCases: [
+    { input: 'total = null', expected: 'Ném NullPointerException.' },
+    { input: 'total = 10', expected: 'Thời gian dưới 100ms.' },
+  ] }])
+  await page.getByText('2 ca kiểm thử đề xuất').click()
+  await expect(page.getByText(/Đoạn mã không nêu tên/)).toBeVisible()
+  await expect(page.getByText(/Mốc 100ms do AI đề xuất/)).toBeVisible()
+  await page.getByRole('button', { name: /E2 · Đoạn mã/ }).click()
+  await expect(page.locator('#review-E2')).toBeFocused()
+  expect(calls()).toBe(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+const analysis = {
+  status: 'PARSED', methods: [{ line: 3, signature: 'int calculate(int total)' }],
+  conditions: 1, loops: 0, returns: 2, throwsCount: 0, depth: 1,
+  git: { mode: 'HOTSPOT', reason: '10 commit sửa file, tổng 100 dòng thêm và xóa, điểm hotspot 0.8.',
+    action: 'Ưu tiên kiểm thử hồi quy các nhánh trong đoạn chọn với snapshot trước nếu có.' },
+  branches: [{ line: 4, condition: 'total < 0', probes: [
+    { input: 'total=-1', entersThen: true }, { input: 'total=0', entersThen: false }, { input: 'total=1', entersThen: false },
+  ] }],
+}
+
+async function previewV5(page: Page, available = true) {
+  await openSource(page, orderSource)
+  await page.route('**/ai-review-preview', route => route.fulfill({ json: {
+    contextHash: 'v5-hash', providerAvailable: available, providerName: 'Mô phỏng', localAnalysis: analysis,
+    context: { snapshotId: '2', headSha: snapshot.headSha, metrics: file,
+      excerpts: [{ path: file.pathAtSnapshot, startLine: 3, endLine: 7, content: orderSource.slice(2,7).join('\n') }] },
+  } }))
+  await page.getByRole('button', { name: 'AI Review', exact: true }).click()
+  await page.getByRole('button', { name: 'Xem trước dữ liệu gửi' }).click()
+  await expect(page.getByRole('region', { name: 'Phân tích tĩnh Java' })).toBeVisible()
+}
+
+test.describe('AI Review V5.1', () => {
+  test.use({ hasTouch: true })
+  for (const width of [320, 375, 430, 1440]) {
+    test(`separates statements from branch predictions at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 })
+      await previewV5(page)
+      await page.route('**/ai-reviews', route => route.fulfill({ json: {
+        metadata: { providerName: 'Mô phỏng', promptVersion: 'ai-review/v5.1' },
+        result: {
+          analysis, omittedCount: 0, limitations: ['Chưa chạy test.'], riskSummary: 'Rà soát giá trị tổng.',
+          findings: [{ ...firstFinding, testCases: [
+            { input: 'total=-1', expected: 'Hàm trả về 0 ngay.', conditionTrue: true },
+            { input: 'total=1', expected: 'Hàm trả về 0.', conditionTrue: false },
+          ] }],
+          checks: [{ verdict: 'VERIFIED', cases: [
+            { verdict: 'VERIFIED', explanation: 'Đi vào thân if.', statement: {
+              status: 'MATCH', predicted: 'return 0;', actual: { line: 5, code: 'return 0;' },
+            } },
+            { verdict: 'VERIFIED', explanation: 'Bỏ qua thân if.', statement: {
+              status: 'DIFFERENT', predicted: 'return 0;', actual: { line: 7, code: 'return total;' },
+            } },
+          ] }],
+        },
+      } }))
+      await page.getByRole('checkbox').check()
+      await page.getByRole('button', { name: 'Gửi yêu cầu AI review' }).tap()
+      await expect(page.getByText('V5.1 · Mô phỏng')).toBeVisible()
+      await expect(page.getByText('2 khớp nhánh')).toBeVisible()
+      await expect(page.getByText('Lệnh khác dự đoán')).toBeVisible()
+      await expect(page.getByText('Khớp câu lệnh đầu tiên')).toBeVisible()
+      const mismatch = page.locator('.statement-check[data-match="DIFFERENT"]')
+      await expect(mismatch).toContainText('Dòng 7')
+      await expect(mismatch).toContainText('return total;')
+      await expect(mismatch).toContainText('return 0;')
+      await expect(page.getByText(/Chưa chạy test hay xác nhận/)).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.locator('.ai-result-card').screenshot({ path: `test-results/result-v51-${width}.png` })
+    })
+  }
+  test('honors Retry-After and reuses explicit consent only on manual retry', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 780 })
+    await previewV5(page)
+    let calls = 0
+    await page.route('**/ai-reviews', route => {
+      calls++
+      expect(route.request().postDataJSON()).toEqual({ consent: true, startLine: 3, endLine: 7, contextHash: 'v5-hash' })
+      if (calls === 1) return route.fulfill({ status: 429, headers: { 'Retry-After': '2' },
+        json: { code: 'PROVIDER_RATE_LIMITED' } })
+      return route.fulfill({ json: { metadata: { promptVersion: 'ai-review/v5.1' },
+        result: { analysis, findings: [], checks: [], limitations: [], omittedCount: 0 } } })
+    })
+    await page.getByRole('checkbox').check()
+    await page.getByRole('button', { name: 'Gửi yêu cầu AI review' }).tap()
+    await expect(page.getByRole('button', { name: /Thử lại sau/ })).toBeDisabled()
+    await expect(page.getByText('Kết quả phân tích tĩnh')).toBeVisible()
+    await expect(page.getByRole('checkbox')).toBeChecked()
+    const retry = page.getByRole('button', { name: 'Thử lại AI review' })
+    await expect(retry).toBeEnabled()
+    expect(calls).toBe(1)
+    await retry.tap()
+    await expect(page.getByRole('heading', { name: 'Kết quả AI Review' })).toBeVisible()
+    expect(calls).toBe(2)
+  })
+})
+
+test.describe('AI Review V5', () => {
+  test.use({ hasTouch: true })
+  for (const width of [320, 375, 430, 1440]) {
+    test(`verdict, source and static probes at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 840 })
+      let calls = 0
+      await previewV5(page)
+      await page.route('**/ai-reviews', route => {
+        calls++
+        expect(route.request().postDataJSON()).toEqual({ consent: true, startLine: 3, endLine: 7, contextHash: 'v5-hash' })
+        return route.fulfill({ json: {
+          reviewId: '59cac8ba-fc26-4414-aabf-239888969a63',
+          metadata: { providerName: 'Mô phỏng', promptVersion: 'ai-review/v5', providerAttempts: 2 },
+          result: {
+            analysis, omittedCount: 0, limitations: ['Chưa chạy các ca thử.'],
+            riskSummary: 'Có dự đoán trái với điều kiện trong mã. Hãy xem ca thử được đánh dấu trước khi sử dụng.',
+            findings: [{ ...firstFinding, testCases: [
+              { input: 'total=-1', expected: 'Hàm trả về 0 ngay khi tổng âm.', conditionTrue: true },
+              { input: 'total=0', expected: 'Hàm trả về 0 ngay ở điều kiện đầu.', conditionTrue: true },
+            ] }, secondFinding],
+            checks: [{ verdict: 'CONTRADICTED', cases: [
+              { verdict: 'VERIFIED', explanation: 'Với giả định này tại dòng 4, điều kiện đúng, đi vào thân if.' },
+              { verdict: 'CONTRADICTED', explanation: 'Với giả định này tại dòng 4, điều kiện sai, bỏ qua thân if.' },
+            ] }, { verdict: 'UNVERIFIED', cases: [{ verdict: 'UNVERIFIED', explanation: 'Cần kiểm tra hành vi thực tế bằng test.' }] }],
+          },
+        } })
+      })
+      const branch = page.getByText('Đối chiếu 1 điều kiện')
+      await branch.tap()
+      await expect(page.getByText('Bỏ qua if', { exact: true })).toHaveCount(2)
+      await page.getByRole('checkbox').check()
+      await page.getByRole('button', { name: 'Gửi yêu cầu AI review' }).tap()
+      const jump = page.getByRole('button', { name: 'Xem 1 mâu thuẫn ↓' })
+      await expect(jump).toBeVisible()
+      await expect(page.locator('.conflict-note')).toHaveCount(1)
+      await expect(page.locator('.conflict-note')).toBeVisible()
+      await expect(page.getByText('Hàm trả về 0 ngay khi tổng âm.')).toBeVisible()
+      await expect(page.locator('.branch-prediction')).toHaveCount(2)
+      await expect(page.getByText('Đã kiểm chứng nhánh')).toBeVisible()
+      await expect(page.locator('.finding-tags').getByText('Cần xác minh', { exact: true })).toBeVisible()
+      await expect(page.getByText(/điều kiện sai, bỏ qua thân if/)).toBeVisible()
+      const details = page.getByText('Đối chiếu với Java và Git')
+      await details.tap()
+      await expect(page.getByText('Git · Ưu tiên hồi quy')).toBeVisible()
+      await details.tap()
+      await page.getByText('2 ca kiểm thử đề xuất').tap()
+      await jump.tap()
+      await expect(page.locator('.test-cases li').filter({ hasText: 'Mâu thuẫn với mã' })).toBeFocused()
+      await expect(page.getByText(/Đã thử lại 1 lần/)).toBeVisible()
+      await page.getByRole('button', { name: /Xem dòng 4/ }).tap()
+      await expect(page.getByRole('dialog').locator('[data-reference=true]')).toHaveAttribute('data-line', '4')
+      await page.getByRole('button', { name: 'Quay lại' }).tap()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(page.getByText(/điều kiện sai, bỏ qua thân if/)).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.locator('.ai-result-card').screenshot({ path: `test-results/result-v5-${width}.png` })
+      expect(calls).toBe(1)
+    })
+  }
+  test('shows local checks without provider or consent', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 760 })
+    await previewV5(page, false)
+    await expect(page.getByText('Kết quả phân tích tĩnh')).toBeVisible()
+    await expect(page.getByRole('checkbox')).toBeDisabled()
+    await expect(page.getByText('total=0')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  })
+  test('keeps local checks and does not resubmit on rate limit', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 760 })
+    await previewV5(page)
+    let calls = 0
+    await page.route('**/ai-reviews', route => {
+      calls++
+      return route.fulfill({ status: 429, json: { detail: 'PROVIDER_RATE_LIMITED' } })
+    })
+    await page.getByRole('checkbox').check()
+    await page.getByRole('button', { name: 'Gửi yêu cầu AI review' }).tap()
+    await expect(page.getByText(/Nhà cung cấp đã giới hạn/)).toBeVisible()
+    await expect(page.getByText('Kết quả phân tích tĩnh')).toBeVisible()
+    await expect(page.getByText('total=0')).toBeVisible()
+    await page.locator('.analysis-v5').screenshot({ path: 'test-results/fallback-v5-375.png' })
+    await page.getByLabel('Từ dòng').fill('4')
+    await expect(page.locator('.analysis-v5')).toHaveCount(0)
+    expect(calls).toBe(1)
+  })
+})

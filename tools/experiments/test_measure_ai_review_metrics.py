@@ -56,11 +56,45 @@ class TestMeasureAiReviewMetrics(unittest.TestCase):
             self.assertEqual(rep["schemaPassCount"], 0)
             self.assertNotIn("PRIVATE_FIXTURE", out.read_text(encoding="utf-8"))
 
+    def test_v4_real_line_and_evidence_required(self):
+        excerpt = {"startLine": 20, "content": "int calc() {\n  return 0;\n}"}
+        item = dict(title="Review", priority="LOW", category="LOGIC", confidence="MEDIUM",
+                    observation="Returns zero", potentialImpact="Incorrect value", recommendation="Test a value",
+                    codeReference="return 0;", startLine=21, endLine=21, evidenceIds=["E2"],
+                    testCases=[{"input": "x=1", "expected": "return 0"}])
+        res = dict(riskSummary="Example", limitations=["Partial input"], findings=[item], omittedCount=0)
+        self.assertEqual(m.validate_review_output(res, {"E1", "E2"}, excerpt), (True, True, []))
+        for change in (dict(startLine=20), dict(evidenceIds=["E1"]), dict(testCases=[]), dict(extra=1),
+                       dict(codeReference="return 1;"), dict(evidenceIds=["E2","E2"])):
+            changed = dict(res, findings=[dict(item, **change)])
+            self.assertFalse(m.validate_review_output(changed, {"E1", "E2"}, excerpt)[0])
+
     def test_validate_review_output_valid(self):
         ok_schema, ok_allow, errs = m.validate_review_output(_valid_result(), {"E1", "E2"})
         self.assertTrue(ok_schema)
         self.assertTrue(ok_allow)
         self.assertEqual(errs, [])
+
+    def test_v5_does_not_credit_unmatched_or_contradicted_probes(self):
+        excerpt = {"startLine": 10, "content": "if (n > 0) apply();"}
+        item = dict(title="Test", priority="LOW", category="LOGIC", confidence="MEDIUM",
+                    observation="Branch", potentialImpact="Boundary", recommendation="Verify",
+                    codeReference="n > 0", startLine=10, endLine=10, evidenceIds=["E2"],
+                    testCases=[{"input": "n=0", "expected": "THEN"}])
+        branch = dict(line=10, condition="n > 0", probes=[dict(input="n=0", entersThen=False)])
+        check = dict(verdict="CONTRADICTED", cases=[dict(verdict="CONTRADICTED", explanation="skip")])
+        res = dict(riskSummary="Example", limitations=["Partial"], findings=[item], omittedCount=0,
+                   analysis=dict(status="PARSED", branches=[branch]), checks=[check])
+        self.assertEqual(m.validate_review_output(res, {"E2"}, excerpt), (True, True, []))
+        item["testCases"][0].update(expected="The callback runs", conditionTrue=True)
+        self.assertEqual(m.validate_review_output(res, {"E2"}, excerpt), (True, True, []))
+        item["testCases"][0]["conditionTrue"] = "true"
+        self.assertFalse(m.validate_review_output(res, {"E2"}, excerpt)[0])
+        item["testCases"][0]["conditionTrue"] = True
+        check["cases"][0]["verdict"] = "VERIFIED"
+        self.assertFalse(m.validate_review_output(res, {"E2"}, excerpt)[0])
+        res["checks"] = []
+        self.assertFalse(m.validate_review_output(res, {"E2"}, excerpt)[0])
 
     def test_validate_review_output_catches_hallucinated_evidence(self):
         bad = _valid_result(("E1", "E9"))
