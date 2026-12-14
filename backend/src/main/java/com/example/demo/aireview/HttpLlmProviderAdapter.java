@@ -38,6 +38,29 @@ public final class HttpLlmProviderAdapter implements LlmReviewService.LLMProvide
     public static final Duration VALIDATION_RESERVE = Duration.ofMillis(300);
     public static final int ENVELOPE_OVERHEAD_BYTES = 4 * 1024;
 
+    static final class RetryLater extends java.io.IOException {
+        final int seconds;
+        final int status;
+        RetryLater(int status, int seconds) {
+            super("PROVIDER_RETRY_LATER");
+            this.status = status;
+            this.seconds = seconds;
+        }
+    }
+
+    static int retrySeconds(String header, Instant now) {
+        if (header == null) return 0;
+        try {
+            if (header.matches("[0-9]{1,9}")) return Integer.parseInt(header);
+            Instant until = java.time.ZonedDateTime.parse(header, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+                    .toInstant();
+            long delay = Duration.between(now, until).plusMillis(999).getSeconds();
+            return delay > 0 && delay <= Integer.MAX_VALUE ? (int) delay : 0;
+        } catch (java.time.DateTimeException e) {
+            return 0;
+        }
+    }
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     public record Config(
@@ -166,6 +189,11 @@ public final class HttpLlmProviderAdapter implements LlmReviewService.LLMProvide
         byte[] bodyBytes = readBoundedStream(response.body(), maxEnvelopeBytes, budget);
 
         if (response.statusCode() != 200) {
+            var retry = response.headers().firstValue("Retry-After");
+            if ((ReviewV51.VERSION.equals(prompt.promptVersion()) || ReviewV5.VERSION.equals(prompt.promptVersion()))
+                    && retry.isPresent()
+                    && (response.statusCode() == 429 || response.statusCode() >= 500))
+                throw new RetryLater(response.statusCode(), retrySeconds(retry.get(), Instant.now()));
             throw new GitIngestion.ExtractionException("PROVIDER_HTTP_" + response.statusCode());
         }
 

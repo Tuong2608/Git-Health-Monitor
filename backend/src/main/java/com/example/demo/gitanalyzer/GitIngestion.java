@@ -48,6 +48,8 @@ public final class GitIngestion {
         if (!Instant.now().isBefore(o.deadline())) throw new ExtractionException("DEADLINE_EXCEEDED");
     }
     private static String id(String sha,String path) { return sha+":"+path; }
+    // Track every path for later renames, but keep out-of-scope history diagnostic only.
+    static final String OUTSIDE_SCOPE = "OUT_OF_SCOPE_LINEAGE_AMBIGUOUS";
     private static boolean eligible(String path, Options o) {
         return path.endsWith(".java") && o.excludedPrefixes().stream().noneMatch(path::startsWith);
     }
@@ -106,7 +108,7 @@ public final class GitIngestion {
                         var candidates=new HashSet<FileIdentity>();boolean missing=false;
                         for(var p:c.getParents()) {var candidate=states.get(p.name()).get(path);if(candidate==null)missing=true;else candidates.add(candidate);}
                         if(!missing && candidates.size()==1)state.put(path,candidates.iterator().next());
-                        else {state.put(path,new FileIdentity(id(sha,path),true));flags.add("LINEAGE_AMBIGUOUS");}
+                        else {state.put(path,new FileIdentity(id(sha,path),true));flags.add(eligible(path,options) ? "LINEAGE_AMBIGUOUS" : OUTSIDE_SCOPE);}
                     }
                 } else {
                     RevCommit parent=c.getParentCount()==0?null:commits.get(c.getParent(0).name());
@@ -124,7 +126,10 @@ public final class GitIngestion {
                         var type=change.getChangeType();
                         FileIdentity identity=(type==DiffEntry.ChangeType.ADD || type==DiffEntry.ChangeType.COPY)
                             ?new FileIdentity(id(sha,next),false):before.get(old);
-                        if(identity==null){identity=new FileIdentity(id(sha,next),true);flags.add("LINEAGE_AMBIGUOUS");}
+                        if(identity==null){
+                            identity=new FileIdentity(id(sha,next),true);
+                            flags.add(eligible(old,options)||eligible(next,options) ? "LINEAGE_AMBIGUOUS" : OUTSIDE_SCOPE);
+                        }
                         if(type!=DiffEntry.ChangeType.DELETE)state.put(next,identity);
                         if(!inWindow || !(eligible(old,options)||eligible(next,options)))continue;
                         var quality=new TreeSet<String>();if(identity.ambiguous())quality.add("LINEAGE_AMBIGUOUS");

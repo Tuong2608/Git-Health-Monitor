@@ -58,12 +58,24 @@ public class SnapshotQueries {
         if(!complete(a) || !complete(b)) throw error(HttpStatus.CONFLICT,"SNAPSHOTS_NOT_COMPARABLE_COVERAGE");
         // LEFT/RIGHT universe is preserved, including removed files. No null is converted to zero.
         String columns="file_id,path_at_snapshot,"+String.join(",",METRICS);
-        var rows=db.queryForList("WITH a AS (SELECT "+columns+" FROM file_metric WHERE snapshot_id=?), b AS (SELECT "+columns+" FROM file_metric WHERE snapshot_id=?) SELECT coalesce(a.file_id,b.file_id) AS file_id,to_jsonb(a) AS before,to_jsonb(b) AS after FROM a FULL OUTER JOIN b ON a.file_id=b.file_id ORDER BY coalesce(a.file_id,b.file_id) LIMIT ? OFFSET ?",from,to,size+1,offset);
+        String ranked = "SELECT "+columns+", CASE WHEN hotspot_score IS NOT NULL THEN row_number() OVER "
+                + "(ORDER BY hotspot_score DESC NULLS LAST,path_at_snapshot) END AS position "
+                + "FROM file_metric WHERE snapshot_id=?";
+        var rows = db.queryForList("""
+                WITH a AS (%s), b AS (%s)
+                SELECT coalesce(a.file_id,b.file_id) AS file_id,to_jsonb(a) AS before,to_jsonb(b) AS after,
+                       a.position AS before_rank,b.position AS after_rank
+                FROM a FULL OUTER JOIN b ON a.file_id=b.file_id
+                ORDER BY b.hotspot_score-a.hotspot_score DESC NULLS LAST,coalesce(a.file_id,b.file_id)
+                LIMIT ? OFFSET ?
+                """.formatted(ranked,ranked),from,to,size+1,offset);
         var items=new ArrayList<Map<String,Object>>();
         for(var row:rows.stream().limit(size).toList()) {
             var before=row.get("before")==null?null:JSON.readTree(row.get("before").toString());
             var after=row.get("after")==null?null:JSON.readTree(row.get("after").toString());
             var item=new LinkedHashMap<String,Object>();item.put("fileId",row.get("file_id"));
+            item.put("beforeRank",row.get("before_rank"));
+            item.put("afterRank",row.get("after_rank"));
             item.put("beforePath",before==null?null:before.path("path_at_snapshot").asText());item.put("afterPath",after==null?null:after.path("path_at_snapshot").asText());
             String state=before==null?"ADDED":after==null?"REMOVED":"UNCHANGED";
             boolean changed=false,unavailable=false;
@@ -84,8 +96,32 @@ public class SnapshotQueries {
             }
             item.put("state",state);item.put("metrics",deltas);items.add(item);
         }
-        return Map.of("fromSnapshot",MonitoringController.dto(a),"toSnapshot",MonitoringController.dto(b),"items",items,"page",page,"size",size,"hasNext",rows.size()>size);
+        return Map.of("fromSnapshot",MonitoringController.dto(a),"toSnapshot",MonitoringController.dto(b),
+                "overview",overview(from,to),"items",items,"page",page,"size",size,"hasNext",rows.size()>size);
     }
+    // Independent of LIMIT/OFFSET. Missing churn must never silently reduce a total.
+    private Map<String,Object> overview(long from, long to) {
+        var totals = db.queryForMap("""
+            WITH a AS (SELECT file_id,hotspot_score,max_ccn,churn FROM file_metric WHERE snapshot_id=?),
+                 b AS (SELECT file_id,hotspot_score,max_ccn,churn FROM file_metric WHERE snapshot_id=?)
+            SELECT count(a.file_id) AS files_before,count(b.file_id) AS files_after,
+                   count(a.hotspot_score) AS scored_before,count(b.hotspot_score) AS scored_after,
+                   count(*) FILTER (WHERE a.hotspot_score >= 0.7) AS high_before,
+                   count(*) FILTER (WHERE b.hotspot_score >= 0.7) AS high_after,
+                   max(a.max_ccn) AS max_ccn_before,max(b.max_ccn) AS max_ccn_after,
+                   CASE WHEN count(a.churn)=count(a.file_id) THEN coalesce(sum(a.churn),0) END AS churn_before,
+                   CASE WHEN count(b.churn)=count(b.file_id) THEN coalesce(sum(b.churn),0) END AS churn_after,
+                   count(*) FILTER (WHERE b.hotspot_score>a.hotspot_score) AS increased,
+                   count(*) FILTER (WHERE b.hotspot_score<a.hotspot_score) AS decreased,
+                   count(*) FILTER (WHERE b.hotspot_score=a.hotspot_score) AS stable,
+                   count(*) FILTER (WHERE a.hotspot_score IS NULL OR b.hotspot_score IS NULL) AS missing,
+                   count(*) FILTER (WHERE a.file_id IS NULL) AS added,
+                   count(*) FILTER (WHERE b.file_id IS NULL) AS removed
+            FROM a FULL OUTER JOIN b ON a.file_id=b.file_id
+            """,from,to);
+        return MonitoringController.dto(totals);
+    }
+
     private static Duration duration(Map<String,Object> s) { return Duration.between(((Timestamp)s.get("window_start")).toInstant(),((Timestamp)s.get("window_end")).toInstant()); }
     private static boolean complete(Map<String,Object> s) { return Boolean.FALSE.equals(s.get("truncated")) && JSON.readTree(s.get("summary").toString()).path("coverageComplete").asBoolean(false); }
     private static int compareOrder(Map<String,Object> a,Map<String,Object> b) {

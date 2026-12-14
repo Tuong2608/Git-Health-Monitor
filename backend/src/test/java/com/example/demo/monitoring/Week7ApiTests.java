@@ -107,6 +107,56 @@ class Week7ApiTests {
         var first=get("/repositories/"+repo+"/files/"+f+"/trend?size=1");assertThat(first.path("items").get(0).path("snapshotId").asLong()).isEqualTo(early);assertThat(first.path("hasNext").asBoolean()).isTrue();
         assertThat(get("/repositories/"+repo+"/files/"+f+"/trend?page=1&size=1").path("items").get(0).path("pathAtSnapshot").asText()).isEqualTo("Renamed.java");
     }
+    @Test void overviewAndRankedFiltersUseAllFilesAndPreserveMissingValues() throws Exception {
+        assertThat(get("/repositories/overview").get(0).path("snapshotId").isNull()).isTrue();
+        long s=publish(repo,END,CONFIG,false,false,List.of(
+                known("A","src/A.java","0.9",2,10), known("B","test/View_1.java","0.4",5,130),
+                known("C","test/ViewX1.java","0",0,0),unknown("D","LINEAGE_AMBIGUOUS")),List.of());
+        var overview = get("/repositories/overview").get(0);
+        assertThat(overview.path("snapshotId").asLong()).isEqualTo(s);
+        assertThat(overview.path("jobStatus").asText()).isEqualTo("SUCCEEDED");
+        assertThat(overview.path("javaFiles").asInt()).isEqualTo(4);
+        assertThat(overview.path("scoredFiles").asInt()).isEqualTo(3);
+        assertThat(overview.path("coverageComplete").asBoolean()).isFalse();
+        assertThat(overview.has("openAlerts")).isTrue();
+        String path="/snapshots/"+s+"/hotspots?size=1";
+        var first=get(path+"&sort=churn").path("items").get(0);
+        assertThat(first.path("hotspotRank").asInt()).isEqualTo(2);
+        assertThat(first.path("matchCount").asInt()).isEqualTo(4);
+        var filtered=get(path+"&q=VIEW_&minHotspot=0.4&minChurn=130&minCcn=10&minHhi=1");
+        assertThat(filtered.path("items").get(0).path("pathAtSnapshot").asText()).isEqualTo("test/View_1.java");
+        assertThat(filtered.path("hasNext").asBoolean()).isFalse();
+        assertThat(get(path+"&q=view_").path("items").get(0).path("matchCount").asInt()).isOne();
+        assertThat(get(path+"&minCcn=11").path("items").isEmpty()).isTrue();
+        assertThat(get(path+"&minHotspot=0").path("items").get(0).path("matchCount").asInt()).isEqualTo(3);
+        assertThat(get(path+"&q=D.java").path("items").get(0).path("hotspotRank").isNull()).isTrue();
+        for(String query:List.of("&sort=bad","&minHhi=1.1","&minChurn=-1","&minHotspot=-0.1"))
+            assertThat(request("GET",path+query,"").statusCode()).isEqualTo(400);
+    }
+
+    @Test void comparisonOrdersBeforePagingAndRetainsGlobalTotalsAndRanks() throws Exception {
+        long a=publish(repo,END,CONFIG,true,false,List.of(
+                known("A","A.java","0.7",10,100),known("B","B.java","0.2",3,90),
+                known("C","C.java","0.1",1,10)),List.of());
+        long b=publish(repo,END.plusSeconds(86400),CONFIG,true,false,List.of(
+                known("A","A.java","0.4",10,100),known("B","NewB.java","0.9",21,230),
+                known("D","D.java","0.8",7,10)),List.of());
+        var page=get(compare(a,b)+"&size=1");
+        var top=page.path("items").get(0);
+        assertThat(top.path("afterPath").asText()).isEqualTo("NewB.java");
+        assertThat(top.path("beforeRank").asInt()).isEqualTo(2);
+        assertThat(top.path("afterRank").asInt()).isOne();
+        var totals=page.path("overview");
+        assertThat(totals).isEqualTo(get(compare(a,b)+"&page=1&size=1").path("overview"));
+        for(String field: List.of("increased","decreased","added","removed","highBefore"))
+            assertThat(totals.path(field).asInt()).as(field).isOne();
+        assertThat(totals.path("highAfter").asInt()).isEqualTo(2);
+        assertThat(totals.path("missing").asInt()).isEqualTo(2);
+        assertThat(totals.path("churnBefore").asInt()).isEqualTo(200);
+        assertThat(totals.path("churnAfter").asInt()).isEqualTo(340);
+        assertThat(totals.path("maxCcnAfter").asInt()).isEqualTo(10);
+    }
+
     @Test void comparisonPreservesZeroMissingAddedRemovedAndRename() throws Exception {
         long old=publish(repo,END,CONFIG,true,false,List.of(known("A","A.java","0.0",0,0),known("B","B.java","0.3",1,100)),List.of());
         long next=publish(repo,END.plusSeconds(86400),CONFIG,true,false,List.of(known("A","Renamed.java","0.4",10,100),known("C","C.java","0.2",1,100)),List.of());

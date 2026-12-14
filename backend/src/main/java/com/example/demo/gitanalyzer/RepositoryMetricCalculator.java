@@ -224,17 +224,20 @@ public final class RepositoryMetricCalculator {
         List<PairData> pairs = computeTemporalCoupling(
                 ingestion.facts(), unambiguousCurrentLineages, policy);
 
-        boolean coverageComplete = ingestion.qualityFlags().isEmpty()
+        var blockingFlags = new TreeSet<>(ingestion.qualityFlags());
+        boolean historyOnly = blockingFlags.remove(GitIngestion.OUTSIDE_SCOPE);
+        boolean coverageComplete = blockingFlags.isEmpty()
                 && files.stream().allMatch(f ->
                         f.frequency() != null && f.churn() != null && f.functions() != null && f.nloc() != null);
 
-        Set<String> allFlags = new TreeSet<>(ingestion.qualityFlags());
+        Set<String> allFlags = new TreeSet<>(blockingFlags);
         for (PartialFileMetric p : partials) {
             allFlags.addAll(p.qualityFlags());
         }
 
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("coverageComplete", coverageComplete);
+        summary.put("historyFlags", historyOnly ? List.of(GitIngestion.OUTSIDE_SCOPE) : List.of());
         summary.put("reachableCommits", ingestion.reachableCommits());
         summary.put("selectedCommits", ingestion.selectedCommits());
         summary.put("currentJavaFiles", files.size());

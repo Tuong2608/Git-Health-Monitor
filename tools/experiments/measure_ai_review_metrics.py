@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 import statistics
 import time
@@ -90,8 +91,117 @@ def _check_advice_items(
     return allow_ok
 
 
-def validate_review_output(result: object, allowlist_keys: set[str]) -> tuple[bool, bool, list[str]]:
-    """Validate strict 5-key JSON schema and evidenceAllowlist grounding constraints."""
+def _validate_v4(result, allowed, excerpt, *, with_predictions=False):
+    """Check the returned report (including server-resolved anchors), not the raw model envelope."""
+    errors = []
+    allow_ok = True
+    if set(result) != {"riskSummary", "limitations", "findings", "omittedCount"}:
+        return False, False, ["V4 top-level keys mismatch"]
+    schema_file = Path(__file__).resolve().parents[2] / "backend/src/main/resources/ai-review-output-v4.schema.json"
+    schema = json.loads(schema_file.read_text(encoding="utf-8"))["properties"]
+
+    def valid(value, rule):
+        if "enum" in rule:
+            return value in rule["enum"]
+        if rule["type"] == "string":
+            return isinstance(value, str) and bool(value.strip()) and rule["minLength"] <= len(value) <= rule["maxLength"]
+        if rule["type"] == "array":
+            return (isinstance(value, list) and rule["minItems"] <= len(value) <= rule["maxItems"]
+                    and all(valid(entry, rule["items"]) for entry in value))
+        props = rule["properties"]
+        return (isinstance(value, dict) and set(value) == set(props)
+                and all(valid(value[k], prop) for k, prop in props.items()))
+
+    for field in ("riskSummary", "limitations"):
+        if not valid(result[field], schema[field]):
+            errors.append(field + " invalid")
+    findings = result["findings"]
+    count = result["omittedCount"]
+    if not isinstance(findings, list) or type(count) is not int or count < 0 or len(findings) + count > 3:
+        return False, False, errors + ["V4 finding count invalid"]
+    for n, item in enumerate(findings):
+        if not isinstance(item, dict):
+            return False, False, errors + ["V4 finding invalid"]
+        fields = {k: v for k, v in item.items() if k not in ("startLine", "endLine")}
+        if with_predictions and isinstance(fields.get("testCases"), list):
+            tests = fields["testCases"]
+            if any(isinstance(t, dict) and t.get("conditionTrue") is not None
+                   and type(t["conditionTrue"]) is not bool for t in tests):
+                errors.append(f"findings[{n}] invalid prediction")
+            fields["testCases"] = [{k: v for k, v in t.items() if k != "conditionTrue"}
+                                   if isinstance(t, dict) else t for t in tests]
+        if not valid(fields, schema["findings"]["items"]):
+            errors.append(f"findings[{n}] invalid fields")
+        ids = item.get("evidenceIds")
+        if (not isinstance(ids, list) or "E2" not in ids or
+                not all(isinstance(i, str) and i in allowed for i in ids) or len(ids) != len(set(ids))):
+            errors.append(f"findings[{n}] invalid references")
+            allow_ok = False
+        line, ref = item.get("startLine"), item.get("codeReference")
+        if (type(line) is not int or line != item.get("endLine") or line < 1 or not isinstance(ref, str)
+                or not isinstance(excerpt, dict) or type(excerpt.get("startLine")) is not int
+                or not isinstance(excerpt.get("content"), str)):
+            errors.append(f"findings[{n}] missing location")
+            allow_ok = False
+            continue
+        offset = line - excerpt["startLine"]
+        lines = excerpt["content"].split("\n")
+        if not (0 <= offset < len(lines) and ref in lines[offset] and excerpt["content"].count(ref) == 1):
+            errors.append(f"findings[{n}] source mismatch")
+            allow_ok = False
+    return not errors, allow_ok, errors
+
+
+def _validate_v5(result, allowed, excerpt):
+    base = {k: v for k, v in result.items() if k not in ("analysis", "checks")}
+    valid, allow, errors = _validate_v4(base, allowed, excerpt, with_predictions=True)
+    if not valid:
+        return False, allow, errors
+    analysis, checks = result.get("analysis"), result.get("checks")
+    if (not isinstance(analysis, dict) or analysis.get("status") not in ("PARSED", "INCOMPLETE", "UNSUPPORTED")
+            or not isinstance(analysis.get("branches"), list) or not isinstance(checks, list)
+            or len(checks) != len(base["findings"])):
+        return False, allow, ["V5 analysis or checks invalid"]
+    branches = analysis["branches"]
+    probes = {(b.get("line"), b.get("condition"), p.get("input")): p["entersThen"]
+              for b in branches if isinstance(b, dict) and type(b.get("line")) is int
+              and isinstance(b.get("condition"), str) and isinstance(b.get("probes"), list)
+              for p in b["probes"] if isinstance(p, dict) and isinstance(p.get("input"), str)
+              and type(p.get("entersThen")) is bool}
+    for finding, check in zip(base["findings"], checks):
+        if (not isinstance(check, dict) or not isinstance(check.get("cases"), list)
+                or len(check["cases"]) != len(finding["testCases"])):
+            return False, allow, ["V5 case count mismatch"]
+        expected = []
+        for test, case in zip(finding["testCases"], check["cases"]):
+            ref = finding["codeReference"]
+            ref = next((b["condition"] for b in branches if isinstance(b, dict)
+                        and b.get("line") == finding["startLine"] and isinstance(b.get("condition"), str)
+                        and re.fullmatch(r"if\s*\(\s*" + re.escape(b["condition"]) + r"\s*\)\s*\{?", ref)), ref)
+            probe = probes.get((finding["startLine"], ref, test["input"]))
+            verdict = "UNVERIFIED"
+            prediction = test.get("conditionTrue")
+            if prediction is None and test["expected"] in ("THEN", "SKIP"):
+                prediction = test["expected"] == "THEN"
+            if probe is not None and prediction is not None:
+                verdict = "VERIFIED" if prediction == probe else "CONTRADICTED"
+            if (not isinstance(case, dict) or case.get("verdict") != verdict
+                    or not isinstance(case.get("explanation"), str)):
+                errors.append("V5 case verdict mismatch")
+            expected.append(verdict)
+        overall = ("CONTRADICTED" if "CONTRADICTED" in expected else
+                   "UNVERIFIED" if "UNVERIFIED" in expected else "VERIFIED")
+        if check.get("verdict") != overall:
+            errors.append("V5 finding verdict mismatch")
+    return not errors, allow, errors
+
+
+def validate_review_output(result: object, allowlist_keys: set[str], excerpt=None) -> tuple[bool, bool, list[str]]:
+    """Validate V3 advice, V4 anchors and V5 case-to-probe consistency."""
+    if isinstance(result, dict) and ("checks" in result or "analysis" in result):
+        return _validate_v5(result, allowlist_keys, excerpt)
+    if isinstance(result, dict) and "findings" in result:
+        return _validate_v4(result, allowlist_keys, excerpt)
     errors: list[str] = []
     if not isinstance(result, dict) or set(result.keys()) != EXPECTED_TOP_KEYS:
         errors.append("top-level keys mismatch")
@@ -190,19 +300,19 @@ def resolve_snapshot(base_url: str, repo_url: str, snapshot_id: int | None, obse
     raise RuntimeError(f"Timed out waiting for analysis job {job_id}")
 
 
-def run_security_checks(base_url: str, snapshot_id: int, file_id: int, end_line: int) -> dict:
+def run_security_checks(base_url: str, snapshot_id: int, file_id: int, start_line: int, end_line: int) -> dict:
     """Verify live 403 CONSENT_REQUIRED and 409 CONTEXT_CHANGED_PREVIEW_AGAIN guards."""
     st_consent, body_consent, ms_consent = call(
         base_url,
         "POST",
         f"/snapshots/{snapshot_id}/files/{file_id}/ai-reviews",
-        {"startLine": 1, "endLine": end_line, "consent": False, "contextHash": "0" * 64},
+        {"startLine": start_line, "endLine": end_line, "consent": False, "contextHash": "0" * 64},
     )
     st_hash, body_hash, ms_hash = call(
         base_url,
         "POST",
         f"/snapshots/{snapshot_id}/files/{file_id}/ai-reviews",
-        {"startLine": 1, "endLine": end_line, "consent": True, "contextHash": "0" * 64},
+        {"startLine": start_line, "endLine": end_line, "consent": True, "contextHash": "0" * 64},
     )
     return {
         "noConsentStatus": st_consent,
@@ -239,8 +349,11 @@ def run_benchmark(
     preview_only: bool,
     out_json: Path,
     min_interval_sec: float = 0.0,
+    selection: str = "max-ccn",
 ) -> dict:
     """Execute AI Review benchmark across top hotspot files and write structured JSON evidence."""
+    if selection not in ("max-ccn", "file-start") or not 1 <= max_lines <= 200 or samples < 1:
+        raise ValueError("Use max-ccn or file-start, 1..200 lines and a positive sample count")
     wait_health(base_url)
     repo_id, resolved_snap = resolve_snapshot(base_url, repo_url, snapshot_id, observation_days)
 
@@ -248,8 +361,14 @@ def run_benchmark(
     if st != 200 or not isinstance(page, dict) or not page.get("items"):
         raise RuntimeError(f"Hotspots unavailable for snapshot {resolved_snap}: {st} {page}")
 
-    candidates = [it for it in page["items"] if (it.get("nloc") or 0) >= 10] or list(page["items"])
-    selected = candidates[: max(1, min(samples, len(candidates)))]
+    # Both arms use exactly the same ranked sample. NLOC is not a physical line index.
+    selected = page["items"][:samples]
+    while len(selected) < samples and page.get("hasNext"):
+        next_page = int(page["page"]) + 1
+        st, page, _ = call(base_url, "GET", f"/snapshots/{resolved_snap}/hotspots?page={next_page}&size=50")
+        if st != 200 or not isinstance(page, dict) or not page.get("items"):
+            raise RuntimeError(f"Hotspot page {next_page} unavailable for snapshot {resolved_snap}")
+        selected.extend(page["items"][:samples - len(selected)])
 
     preview_latencies: list[float] = []
     review_latencies: list[float] = []
@@ -264,27 +383,40 @@ def run_benchmark(
     for idx, item in enumerate(selected):
         file_id = int(item["fileId"])
         file_path = str(item.get("pathAtSnapshot", ""))
-        nloc = int(item.get("nloc") or 20)
-        end_line = max(5, min(max_lines, nloc))
+        status, hint, ms_range = call(base_url, "GET", f"/snapshots/{resolved_snap}/files/{file_id}/ai-review-range")
+        record = {"index": idx + 1, "fileId": file_id, "pathAtSnapshot": file_path,
+                  "rangeStatus": status, "rangeLatencyMs": round(ms_range, 2)}
+        case_records.append(record)
+        if status != 200 or not isinstance(hint, dict):
+            record["skipped"] = "RANGE_UNAVAILABLE"
+            continue
+        count = hint.get("lineCount")
+        if type(count) is not int or count <= 0:
+            record["skipped"] = "EMPTY_OR_INVALID_FILE"
+            continue
+        if selection == "max-ccn":
+            start_line, last = hint.get("startLine"), hint.get("endLine")
+            if not hint.get("functionName") or type(start_line) is not int or type(last) is not int or not 1 <= start_line <= last <= count:
+                record["skipped"] = "NO_MEASURED_FUNCTION"
+                continue
+            record.update({"functionName": hint["functionName"], "maxCcn": hint.get("maxCcn")})
+        else:
+            start_line, last = 1, count
+        end_line = min(last, start_line + max_lines - 1)
+        record.update({"startLine": start_line, "endLine": end_line, "lineCount": count,
+                       "truncated": end_line < last or (selection == "max-ccn" and bool(hint.get("truncated")))})
 
         st_prev, prev_body, ms_prev = call(
             base_url,
             "POST",
             f"/snapshots/{resolved_snap}/files/{file_id}/ai-review-preview",
-            {"startLine": 1, "endLine": end_line},
+            {"startLine": start_line, "endLine": end_line},
         )
         preview_ok = st_prev == 200 and isinstance(prev_body, dict) and bool(prev_body.get("contextHash"))
         if preview_ok:
             preview_latencies.append(ms_prev)
 
-        record: dict = {
-            "index": idx + 1,
-            "fileId": file_id,
-            "pathAtSnapshot": file_path,
-            "endLine": end_line,
-            "previewStatus": st_prev,
-            "previewLatencyMs": round(ms_prev, 2),
-        }
+        record.update({"previewStatus": st_prev, "previewLatencyMs": round(ms_prev, 2)})
 
         if preview_ok and not preview_only:
             provider_avail = bool(prev_body.get("providerAvailable"))
@@ -302,7 +434,7 @@ def run_benchmark(
                     "POST",
                     f"/snapshots/{resolved_snap}/files/{file_id}/ai-reviews",
                     {
-                        "startLine": 1,
+                        "startLine": start_line,
                         "endLine": end_line,
                         "contextHash": prev_body["contextHash"],
                         "consent": True,
@@ -314,7 +446,8 @@ def run_benchmark(
                 if st_rev == 200 and isinstance(rev_body, dict):
                     review_latencies.append(ms_rev)
                     schema_ok, allow_ok, val_errors = validate_review_output(
-                        rev_body.get("result"), allow_keys
+                        rev_body.get("result"), allow_keys,
+                        ((prev_body.get("context") or {}).get("excerpts") or [None])[0],
                     )
                     if schema_ok:
                         schema_passes += 1
@@ -332,21 +465,27 @@ def run_benchmark(
                             "modelName": meta.get("modelName"),
                             "inputTokens": meta.get("inputTokens"),
                             "outputTokens": meta.get("outputTokens"),
+                            "checkedMetricClaims": meta.get("checkedMetricClaims"),
+                            "promptVersion": meta.get("promptVersion"),
                             "schemaValid": schema_ok,
                             "evidenceAllowlistValid": allow_ok,
                             "validationErrors": val_errors,
                         }
                     )
                 else:
-                    record["reviewError"] = rev_body
-        case_records.append(record)
+                    record["reviewError"] = (rev_body.get("code") or rev_body.get("detail")) if isinstance(rev_body, dict) else "HTTP_ERROR"
 
-    sec_end = case_records[0]["endLine"] if case_records else 15
-    sec_file = int(selected[0]["fileId"])
-    security_guards = run_security_checks(base_url, resolved_snap, sec_file, sec_end)
+    ready = next((r for r in case_records if r.get("providerAvailable") and r.get("previewStatus") == 200), None)
+    security_guards = run_security_checks(base_url, resolved_snap, ready["fileId"], ready["startLine"], ready["endLine"]) if ready else None
 
     report = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
+        "selection": selection,
+        "maxLines": max_lines,
+        "metricMismatchCount": sum(r.get("reviewError") == "METRIC_MISMATCH" for r in case_records),
+        "checkedClaimCount": sum(r.get("checkedMetricClaims") or 0 for r in case_records),
+        "skippedRanges": sum("skipped" in r for r in case_records),
+        "successfulPreviews": len(preview_latencies),
         "kind": "AI_REVIEW_METRICS_MUC4",
         "measuredAtUtc": datetime.now(timezone.utc).isoformat(),
         "baseUrl": base_url,
@@ -354,7 +493,8 @@ def run_benchmark(
         "repositoryUrl": repo_url,
         "snapshotId": resolved_snap,
         "requestedSamples": samples,
-        "evaluatedSamples": len(case_records),
+        "selectedSamples": len(case_records),
+        "evaluatedSamples": sum("previewStatus" in r for r in case_records),
         "previewOnly": preview_only,
         "minIntervalSec": min_interval_sec,
         "providersObserved": sorted(providers_seen),
@@ -381,9 +521,11 @@ def main() -> None:
     parser.add_argument("--snapshot-id", type=int, default=None)
     parser.add_argument("--observation-days", type=int, default=365)
     parser.add_argument("--samples", type=int, default=8)
-    parser.add_argument("--max-lines", type=int, default=40)
+    parser.add_argument("--selection", choices=["max-ccn", "file-start"], default="max-ccn")
+    parser.add_argument("--max-lines", type=int, default=200)
     parser.add_argument("--preview-only", action="store_true")
-    parser.add_argument("--min-interval-sec", type=float, default=0.0)
+    parser.add_argument("--min-interval-sec", type=float, default=13.0,
+                        help="Seconds between requests (default accommodates 5 reviews per minute)")
     parser.add_argument("--out-json", type=Path, required=True)
     args = parser.parse_args()
 
@@ -394,6 +536,7 @@ def main() -> None:
         observation_days=args.observation_days,
         samples=args.samples,
         max_lines=args.max_lines,
+        selection=args.selection,
         preview_only=args.preview_only,
         out_json=args.out_json,
         min_interval_sec=args.min_interval_sec,

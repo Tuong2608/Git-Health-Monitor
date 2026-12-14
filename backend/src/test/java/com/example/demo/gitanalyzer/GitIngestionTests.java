@@ -74,6 +74,39 @@ class GitIngestionTests {
             }
         }
     }
+    @Test void unrelatedMergeDoesNotInvalidateJavaButRenameIntoJavaStillDoes() throws Exception {
+        try(var g=init("docs-merge")) {
+            write(g,"A.java","class A { int a(){return 1;} }\n");
+            var root = commit(g,1,"a@test");
+            g.branchCreate().setName("docs").call();
+            write(g,"README.md","Documentation");commit(g,2,"a@test");
+            g.checkout().setName("docs").call();
+            write(g,"Guide.md","class B { int b(){return 2;} }\n");
+            write(g,"target/Sample.java","class Sample {}\n");
+            var branch = commit(g,3,"b@test");
+            g.checkout().setName("main").call();
+            var merge = g.merge().include(branch).setMessage("merge docs").call();
+            var calc = new RepositoryMetricCalculator();
+            var one = new LizardComplexityAnalyzer.FileComplexity(1,1L,java.math.BigDecimal.ONE,
+                    java.math.BigDecimal.ONE,null,Set.of());
+            var policy = RepositoryMetricCalculator.Policy.defaults();
+            var before = calc.calculate(extract(g,root,0,100),Map.of("A.java",one),policy);
+            var merged = ingestion.extract(g.getRepository().getDirectory().toPath(),
+                    merge.getNewHead().name(),options(0,100));
+            var after = calc.calculate(merged,Map.of("A.java",one),policy);
+            assertThat(after.summary()).containsEntry("coverageComplete",true)
+                    .containsEntry("historyFlags",List.of(GitIngestion.OUTSIDE_SCOPE));
+            assertThat(after.files()).isEqualTo(before.files());
+
+            var tree = g.getRepository().getWorkTree().toPath();
+            Files.move(tree.resolve("Guide.md"),tree.resolve("B.java"));
+            var renamed = extract(g,commit(g,4,"a@test"),0,100);
+            assertThat(renamed.currentFiles().get("B.java").ambiguous()).isTrue();
+            assertThat(calc.calculate(renamed,Map.of("A.java",one,"B.java",one),policy).summary())
+                    .containsEntry("coverageComplete",false).containsEntry("ambiguousFiles",1L);
+        }
+    }
+
     @Test void binaryHasMissingChurnAndExclusionsApply()throws Exception{
         try(var g=init("binary")) {
             write(g,"Binary.java","a\0b");write(g,"target/Generated.java","class G {}\n");write(g,"readme.txt","text");var head=commit(g,1,"a@test");

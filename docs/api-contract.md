@@ -64,7 +64,20 @@ So sánh khác repo →400; khác công thức/config không tương thích →4
 
 ## AI review
 
-Request mẫu `{"lineRanges":[{"start":10,"end":40}],"consent":true}`. Server đọc code tại HEAD snapshot, kiểm tra file/line bounds, không nhận filesystem path tùy ý. UI cho xem phần mã chọn và thông báo dữ liệu gửi trước consent. result theo [schema](schemas/ai-review-output.schema.json) và [AI scope](ai-review-scope.md). AI gọi ở luồng riêng, provider timeout tối đa 30 giây trong deadline toàn API 35 giây đề xuất; NFR01 2 giây chỉ áp API tạo analysis job. Lỗi provider/schema/evidence không trả review thành công rỗng.
+Các thao tác dưới đây dùng tiền tố `/api/snapshots/{snapshot}/files/{file}`.
+
+1. Gửi `POST /ai-review-preview` với `{"startLine":39,"endLine":59}`. Server chỉ đọc đúng phiên bản công khai tại SHA của snapshot. Giới hạn 200 dòng và 8192 byte UTF-8.
+2. Sau khi kiểm tra và đồng ý gửi tới nhà cung cấp, gọi `POST /ai-reviews` với hai số dòng trên, `contextHash` của bản xem trước và `consent: true`. Ngân sách toàn API 35 giây, thời gian chờ nhà cung cấp tối đa 30 giây. Khi ngữ cảnh thay đổi, tạo lại bản xem trước và xác nhận mới.
+3. Phản hồi 200 gồm `reviewId`, `result` và `metadata`. Mô hình dùng [schema V4](../backend/src/main/resources/ai-review-output-v4.schema.json), [schema V5](../backend/src/main/resources/ai-review-output-v5.schema.json) hoặc [schema V5.1](../backend/src/main/resources/ai-review-output-v5.1.schema.json). Server bổ sung `startLine`, `endLine` tuyệt đối vào mỗi nhận xét sau kiểm tra và `omittedCount` vào kết quả. `metadata.findingCount` đếm nhận xét còn lại. Phản hồi hợp lệ có thể có danh sách rỗng. Phản hồi sai cấu trúc, ID bằng chứng hoặc số đo sẽ bị từ chối. Xem [quy tắc V4](prompts/ai-review-v4.md) và [schema cũ cho V3](schemas/ai-review-output.schema.json).
+4. Gọi `PUT /ai-reviews/{reviewId}/findings/{index}/feedback` để cập nhật nhãn cho một mục V4/V5/V5.1 hoặc `PUT /ai-reviews/{reviewId}/feedback` để đánh giá cả lượt. Nội dung là `{"rating":"HELPFUL"}`, `INACCURATE` hoặc `NEEDS_CONTEXT`. Vị trí bắt đầu từ 0. Không lưu nội dung review hay mã nguồn vào bảng audit.
+
+Mặc định `APP_AI_REVIEW_PROMPT_VERSION=AUTO`. Preview trả `selectedVersion=V51` nếu phân tích tạo được ít nhất một đầu vào kiểm chứng, tương ứng `metadata.promptVersion=ai-review/v5.1`. Khi không có, preview chọn `V5` và dùng `ai-review/v5`. Chỉ chọn một lần trước khi xác nhận. Có thể cố định `V5` hoặc `V51` để đối chứng.
+
+- Với [V5.1](prompts/ai-review-v5.1.md), `context.analysis.format` phân biệt hợp đồng mới. Mỗi nhánh có `id`, ví dụ `B1`, mỗi probe có `id` và `value`. Ở đầu ra mô hình, `codeReference` và `input` có thể là ID. API trả lại biểu thức và giá trị đã tra từ đúng đoạn mã. ID không khớp không được dùng để suy ra kết luận.
+- `testCases[].nextStatement` là dự đoán tùy chọn. Khi có dự đoán, `checks[i].cases[j].statement` chứa `predicted`, `actual` (dòng và mã hoặc null) và `status` với giá trị `MATCH`, `DIFFERENT` hoặc `UNVERIFIED`. Đây là đối chiếu văn bản câu lệnh. Nhãn `verdict` vẫn chỉ áp dụng cho hướng if.
+- Với V5 và V5.1, lỗi 429 hoặc 503 có thể kèm header `Retry-After` bằng số giây và trường `retryAfterSeconds` tương ứng. Chờ đủ rồi gửi lại thủ công nếu vẫn muốn dùng đoạn đã xác nhận.
+
+V5 và V5.1 dùng chung các trường sau. Bản xem trước có `context.analysis` (cấu trúc, gợi ý đầu vào và tín hiệu Git, nằm trong hash) và `localAnalysis` (có thêm đáp án cục bộ, không gửi cho AI). V5 trả `result.analysis` và `result.checks` theo thứ tự nhận xét, `checks[i].cases` theo thứ tự ca thử. Trong `testCases[]`, `expected` mô tả kết quả, `conditionTrue` là dự đoán boolean tùy chọn. `VERIFIED` chỉ kiểm chứng việc đi vào hoặc bỏ qua thân if, không xác thực kết quả bằng lời. `CONTRADICTED` là dự đoán ngược với quy tắc. `UNVERIFIED` cần người kiểm tra. `metadata.providerAttempts` đếm lượt gọi trên phản hồi thành công. Lỗi `PROVIDER_RATE_LIMITED` trả 429. `PROVIDER_CONFIGURATION` và `PROVIDER_UNAVAILABLE` trả 503. Không dùng phản hồi phân tích tĩnh thay cho HTTP 200 của mô hình. Xem [giới hạn và cách chạy V5](prompts/ai-review-v5.md).
 
 Tuần 4 bàn giao contract, tuần 5 chốt DTO/ERD/security, giai đoạn cài đặt mới thêm handler. API/DB/UI: Toản; worker/metric: Tưởng. Nguồn định dạng lỗi: [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html); mã lỗi dự án là đề xuất riêng.
 

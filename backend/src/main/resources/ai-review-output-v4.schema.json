@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Git Health Monitor · AI review v4",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "riskSummary",
+    "findings",
+    "limitations"
+  ],
+  "properties": {
+    "riskSummary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600
+    },
+    "findings": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "category",
+          "priority",
+          "confidence",
+          "codeReference",
+          "observation",
+          "potentialImpact",
+          "recommendation",
+          "testCases",
+          "evidenceIds"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140
+          },
+          "category": {
+            "enum": [
+              "VALIDATION",
+              "LOGIC",
+              "ERROR_HANDLING",
+              "MAINTAINABILITY",
+              "PERFORMANCE",
+              "TESTING"
+            ]
+          },
+          "priority": {
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          },
+          "codeReference": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 320
+          },
+          "observation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "potentialImpact": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "recommendation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "testCases": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "input",
+                "expected"
+              ],
+              "properties": {
+                "input": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 220
+                },
+                "expected": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 280
+                }
+              }
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "items": {
+              "enum": [
+                "E1",
+                "E2"
+              ]
+            },
+            "uniqueItems": true,
+            "contains": {
+              "const": "E2"
+            }
+          }
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      }
+    }
+  }
+}

@@ -58,8 +58,19 @@ public class MonitoringController {
         int offset=offset(page,size);return collection(store.snapshots(repo,size+1,offset),page,size);
     }
     @GetMapping("/snapshots/{id}") public Object snapshot(@PathVariable long id) { return dto(store.snapshot(id)); }
-    @GetMapping("/snapshots/{id}/hotspots") public Object files(@PathVariable long id,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
-        int offset=offset(page,size);return collection(store.files(id,size+1,offset),page,size);
+    @GetMapping("/repositories/overview")
+    public Object overview(@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
+        return store.overview(size,offset(page,size)).stream().map(MonitoringController::dto).toList();
+    }
+    @GetMapping("/snapshots/{id}/hotspots")
+    public Object files(@PathVariable long id,@RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="20") int size,@RequestParam(defaultValue="") String q,
+            @RequestParam(defaultValue="hotspot") String sort,
+            @RequestParam(required=false) java.math.BigDecimal minHotspot,
+            @RequestParam(required=false) Integer minCcn, @RequestParam(required=false) Long minChurn,
+            @RequestParam(required=false) java.math.BigDecimal minHhi) {
+        var filter = new FileFilter(q,sort,minHotspot,minCcn,minChurn,minHhi);
+        return collection(store.files(id,filter,size+1,offset(page,size)),page,size);
     }
     @GetMapping("/repositories/{repo}/alert-rules") public Object rules(@PathVariable long repo,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
         int offset=offset(page,size);return collection(alerts.rules(repo,size+1,offset),page,size);

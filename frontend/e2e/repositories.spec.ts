@@ -35,3 +35,26 @@ test('network failure and mobile viewport', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('Không kết nối được máy chủ')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
+
+test('mobile overview opens only new alerts and links to the add form', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/overview')) return route.fulfill({ json: [{
+      id: 1, owner: 'demo', name: 'shop', createdAt: '2026-11-01', url: 'https://github.com/demo/shop',
+      snapshotId: 8, analyzedAt: '2026-11-02', coverageComplete: false, jobStatus: 'FAILED',
+      javaFiles: 40, scoredFiles: 38, openAlerts: 3,
+    }] })
+    return route.fulfill({ json: { items: [], page: 0, hasNext: false } })
+  })
+  await page.goto('/')
+  await expect(page.getByText('38/40 file Java có điểm')).toBeVisible()
+  await expect(page.getByText('Thiếu dữ liệu')).toBeVisible()
+  await page.getByRole('button', { name: 'Thêm kho' }).click()
+  await expect(page.getByLabel('URL repository GitHub')).toBeFocused()
+  const pending = page.waitForRequest(req => req.url().includes('/alerts?status=OPEN'))
+  await page.getByRole('button', { name: '3 cảnh báo mới của shop' }).click()
+  await pending
+  await expect(page.getByLabel('Lọc cảnh báo')).toHaveValue('OPEN')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
