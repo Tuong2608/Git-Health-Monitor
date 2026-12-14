@@ -44,7 +44,14 @@ public class AlertService {
     public List<Map<String,Object>> alerts(long repo,String status,int limit,int offset) {
         store.repository(repo);
         if(!Set.of("OPEN","ACKNOWLEDGED","CLOSED","ALL").contains(status)) throw new IllegalArgumentException("Invalid alert status");
-        return db.queryForList("SELECT * FROM alert WHERE repository_id=? AND (?='ALL' OR status=?) ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",repo,status,status,limit,offset);
+        return db.queryForList("""
+                SELECT a.*, f.path_at_snapshot AS file_path, r.path_at_snapshot AS related_path
+                FROM alert a
+                LEFT JOIN file_metric f ON f.snapshot_id=a.snapshot_id AND f.file_id=a.file_id
+                LEFT JOIN file_metric r ON r.snapshot_id=a.snapshot_id AND r.file_id=a.related_file_id
+                WHERE a.repository_id=? AND (?='ALL' OR a.status=?)
+                ORDER BY a.created_at DESC,a.id DESC LIMIT ? OFFSET ?
+                """, repo, status, status, limit, offset);
     }
     @Transactional
     public Map<String,Object> transition(long id,String status) {

@@ -9,6 +9,8 @@ import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.json.JsonMapper;
@@ -31,12 +33,48 @@ public class AiReviewController {
     public record Selection(Integer startLine,Integer endLine,String contextHash,Boolean consent) {}
     private void access() {if(!enabled) throw fail(HttpStatus.FORBIDDEN,"AI_REVIEW_DISABLED");}
     private void selection(Selection s) {if(s.startLine()==null || s.endLine()==null) throw fail(HttpStatus.BAD_REQUEST,"INVALID_SELECTION");}
+    @Value("${app.source-view.enabled:${app.ai-review.enabled:false}}")
+    private boolean sourceViewEnabled;
+
+    @GetMapping("/source")
+    public ResponseEntity<SourceView> source(@PathVariable long snapshot, @PathVariable long file) {
+        if (!sourceViewEnabled) throw fail(HttpStatus.FORBIDDEN, "SOURCE_VIEW_DISABLED");
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(builder.view(snapshot, file));
+    }
+
+    private static final Set<String> RATINGS = Set.of("HELPFUL", "INACCURATE", "NEEDS_CONTEXT");
+    public record Feedback(String rating) {}
+
+    // A single mutable label for this review. Store neither free text nor the response body.
+    @PutMapping("/ai-reviews/{reviewId}/feedback")
+    public Feedback feedback(@PathVariable long snapshot, @PathVariable long file,
+                             @PathVariable UUID reviewId, @RequestBody Feedback body) {
+        access();
+        if (body.rating() == null || !RATINGS.contains(body.rating())) throw fail(HttpStatus.BAD_REQUEST, "INVALID_FEEDBACK");
+        int changed = db.update("""
+                UPDATE ai_review_audit
+                SET metadata = metadata || jsonb_build_object('feedback', ?::text, 'feedbackAt', clock_timestamp())
+                WHERE review_id=? AND snapshot_id=? AND file_id=?
+                """, body.rating(), reviewId.toString(), snapshot, file);
+        if (changed != 1) throw fail(HttpStatus.NOT_FOUND, "REVIEW_NOT_FOUND");
+        return body;
+    }
+
+    @GetMapping("/ai-review-range")
+    public ReviewRange range(@PathVariable long snapshot, @PathVariable long file) {
+        access();
+        return builder.suggest(snapshot, file);
+    }
+
+    @Value("${app.ai-review.provider.name:}")
+    private String providerName;
+
     @PostMapping("/ai-review-preview")
     public Object preview(@PathVariable long snapshot,@PathVariable long file,@RequestBody Selection s) {
         access();selection(s);
         var c=builder.build(snapshot,file,s.startLine(),s.endLine());
         // Exactly the canonical payload hashed by the engine, no secrets/identity metadata added afterward.
-        return Map.of("contextHash",c.contextHash(),"context",JsonMapper.builder().build().readTree(contextJson(c)),"providerAvailable",providers.getIfAvailable()!=null);
+        return Map.of("contextHash",c.contextHash(),"context",JsonMapper.builder().build().readTree(contextJson(c)),"providerAvailable",providers.getIfAvailable()!=null,"providerName",providerName);
     }
     @PostMapping("/ai-reviews")
     public Object review(@PathVariable long snapshot,@PathVariable long file,@RequestBody Selection s) {

@@ -1,5 +1,30 @@
 import { test, expect } from '@playwright/test'
 
+test('live overview, server filters and comparison on a seeded mobile fixture', async ({ page }) => {
+  test.skip(process.env.GHM_OVERVIEW_FIXTURE !== '1', 'Requires the isolated two-snapshot fixture')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto('/')
+  const card = page.getByRole('listitem').filter({ hasText: 'fixture/dashboard-e2e' })
+  await expect(card).toContainText('1/1 file Java có điểm')
+  await card.getByRole('button', { name: 'Mở phân tích dashboard-e2e' }).click()
+  await page.getByRole('searchbox').fill('EXAMPLE')
+  await page.getByRole('button', { name: 'Lọc', exact: true }).click()
+  await page.getByLabel('Hotspot ≥').fill('0.8')
+  await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click()
+  await expect(page.getByRole('status')).toContainText('Không tìm thấy file')
+  await page.getByRole('button', { name: /Lọc \(1\)/ }).click()
+  await page.getByLabel('Hotspot ≥').fill('0.7')
+  await page.getByLabel('Xếp giảm dần theo').selectOption('churn')
+  await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click()
+  await expect(page.getByText('Churn 133', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'So sánh' }).click()
+  const totals = page.getByRole('region', { name: 'Tổng quan toàn kho' })
+  await expect(totals).toContainText('1 tăng')
+  await expect(totals.getByRole('row', { name: /Hotspot/ })).toContainText('+1')
+  await expect(page.getByText('Hạng #1 → #1', { exact: false })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
 test('live React to API to PostgreSQL persists across reload', async ({ page }) => {
   test.skip(process.env.GHM_LIVE_BACKEND !== '1', 'Opt in with a disposable live backend at localhost:8080')
   const name = `week3-${Date.now()}`

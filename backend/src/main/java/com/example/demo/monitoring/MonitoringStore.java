@@ -116,13 +116,75 @@ public class MonitoringStore {
     }
     public List<Map<String,Object>> snapshots(long repo,int limit,int offset) {
         repository(repo);
-        return db.queryForList("SELECT id,repository_id,head_sha,window_start,window_end,config_hash,config_version,commit_count,truncated,created_at,evaluation_status,evaluation_attempts,evaluation_error FROM analysis_snapshot WHERE repository_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",repo,limit,offset);
+        return db.queryForList("SELECT id,repository_id,head_sha,window_start,window_end,config_hash,config_version,commit_count,truncated,created_at,summary->'coverageComplete' AS coverage_complete,evaluation_status,evaluation_attempts,evaluation_error FROM analysis_snapshot WHERE repository_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",repo,limit,offset);
     }
     public Map<String,Object> snapshot(long id) {
         return one("SELECT id,repository_id,head_sha,window_start,window_end,config_hash,config_version,commit_count,truncated,created_at,summary,evaluation_status,evaluation_notes FROM analysis_snapshot WHERE id=?",id);
     }
-    public List<Map<String,Object>> files(long snapshot,int limit,int offset) {
+    public List<Map<String,Object>> overview(int limit, int offset) {
+        return db.queryForList("""
+            WITH repos AS (SELECT id,url,owner,name,created_at FROM tracked_repository
+                           ORDER BY id DESC LIMIT ? OFFSET ?)
+            SELECT r.*, s.id AS snapshot_id, s.created_at AS analyzed_at, s.coverage_complete,
+                   j.status AS job_status, j.requested_at, f.java_files, f.scored_files,
+                   (SELECT count(*) FROM alert WHERE repository_id=r.id AND status='OPEN') AS open_alerts
+            FROM repos r
+            LEFT JOIN LATERAL (
+                SELECT id,created_at, (NOT truncated AND summary->'coverageComplete'='true'::jsonb) AS coverage_complete
+                FROM analysis_snapshot WHERE repository_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1
+            ) s ON true
+            LEFT JOIN LATERAL (
+                SELECT status,requested_at FROM analysis_job WHERE repository_id=r.id
+                ORDER BY requested_at DESC,id DESC LIMIT 1
+            ) j ON true
+            LEFT JOIN LATERAL (
+                SELECT count(*) AS java_files,count(hotspot_score) AS scored_files
+                FROM file_metric WHERE snapshot_id=s.id
+            ) f ON true
+            ORDER BY r.id DESC
+            """,limit,offset);
+    }
+
+    public record FileFilter(String q, String sort, java.math.BigDecimal minHotspot,
+                             Integer minCcn, Long minChurn, java.math.BigDecimal minHhi) {
+        String orderColumn() {
+            if (q.length()>512 || (minChurn!=null && minChurn<0) || (minCcn!=null && minCcn<0)
+                    || invalidRatio(minHotspot) || invalidRatio(minHhi))
+                throw new IllegalArgumentException("Invalid file filters");
+            return switch(sort) {
+                case "hotspot" -> "hotspot_score";
+                case "ccn" -> "max_ccn";
+                case "churn" -> "churn";
+                case "hhi" -> "hhi";
+                default -> throw new IllegalArgumentException("Invalid sort order");
+            };
+        }
+        private static boolean invalidRatio(java.math.BigDecimal value) {
+            return value!=null && (value.signum()<0 || value.compareTo(java.math.BigDecimal.ONE)>0);
+        }
+    }
+
+    public List<Map<String,Object>> files(long snapshot,FileFilter filter,int limit,int offset) {
         snapshot(snapshot);
-        return db.queryForList("SELECT file_id,path_at_snapshot,change_frequency,churn,max_ccn,avg_ccn,function_count,nloc,hotspot_score,hhi,unavailable_reason FROM file_metric WHERE snapshot_id=? ORDER BY hotspot_score DESC NULLS LAST,path_at_snapshot LIMIT ? OFFSET ?",snapshot,limit,offset);
+        // Rank globally before filtering. A measured zero is distinct from missing data.
+        String sql = """
+            WITH ranked AS (
+                SELECT file_id,path_at_snapshot,change_frequency,churn,max_ccn,avg_ccn,function_count,
+                       nloc,hotspot_score,hhi,unavailable_reason,
+                       CASE WHEN hotspot_score IS NOT NULL THEN row_number() OVER
+                           (ORDER BY hotspot_score DESC NULLS LAST,path_at_snapshot) END AS hotspot_rank
+                FROM file_metric WHERE snapshot_id=?
+            )
+            SELECT ranked.*,count(*) OVER() AS match_count FROM ranked
+            WHERE strpos(lower(path_at_snapshot),lower(?)) > 0
+              AND (?::numeric IS NULL OR hotspot_score >= ?)
+              AND (?::integer IS NULL OR max_ccn >= ?)
+              AND (?::bigint IS NULL OR churn >= ?)
+              AND (?::numeric IS NULL OR hhi >= ?)
+            ORDER BY %s DESC NULLS LAST,path_at_snapshot LIMIT ? OFFSET ?
+            """.formatted(filter.orderColumn());
+        return db.queryForList(sql,snapshot,filter.q().strip(),filter.minHotspot(),filter.minHotspot(),
+                filter.minCcn(),filter.minCcn(),filter.minChurn(),filter.minChurn(),
+                filter.minHhi(),filter.minHhi(),limit,offset);
     }
 }

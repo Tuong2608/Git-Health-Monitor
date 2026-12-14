@@ -48,6 +48,7 @@ class Week8IntegrationTests {
             if(mode.equals("timeout")) Thread.sleep(3000);
             String json="{\"riskSummary\":\"Test advisory\",\"evidence\":[{\"evidenceId\":\"E1\",\"explanation\":\"Snapshot metric\"}],\"reviewChecklist\":[{\"text\":\"Check branches\",\"evidenceIds\":[\"E1\"]}],\"refactorSuggestions\":[],\"limitations\":[\"Test provider, not real AI\"]}";
             if(mode.equals("invalid")) json="{\"wrong\":true}";
+            if(mode.equals("wrongMetric")) json=json.replace("Snapshot metric","Max CCN = 99");
             if(mode.equals("trailing")) json+=" {}";
             return new LlmReviewService.ProviderResponse(json,"test-only","fixture",100,50);
         };}
@@ -56,7 +57,7 @@ class Week8IntegrationTests {
         String payload=body==null?"":JSON.writeValueAsString(body);
         var response=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api"+path)).timeout(Duration.ofSeconds(40)).header("Content-Type","application/json").method(method,HttpRequest.BodyPublishers.ofString(payload)).build(),HttpResponse.BodyHandlers.ofString());
         String dir=System.getProperty("week8.evidenceDir");
-        if(dir!=null) {Path out=Path.of(dir);Files.createDirectories(out);Files.writeString(out.resolve("integration-http.jsonl"),JSON.writeValueAsString(Map.of("source","CONTROLLED_GIT_FIXTURE_REAL_JGIT_LIZARD_POSTGRES_TEST_LLM","method",method,"path",path,"status",response.statusCode(),"response",path.endsWith("/ai-review-preview") ? Map.of("previewBodyOmitted",true) : JSON.readTree(response.body())))+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+        if(dir!=null) {Path out=Path.of(dir);Files.createDirectories(out);Files.writeString(out.resolve("integration-http.jsonl"),JSON.writeValueAsString(Map.of("source","CONTROLLED_GIT_FIXTURE_REAL_JGIT_LIZARD_POSTGRES_TEST_LLM","method",method,"path",path,"status",response.statusCode(),"response",(path.endsWith("/ai-review-preview") || path.endsWith("/source")) ? Map.of("previewBodyOmitted",true) : JSON.readTree(response.body())))+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
         return response;
     }
     JsonNode get(String path) throws Exception {var r=call("GET",path,null);assertThat(r.statusCode()).isEqualTo(200);return JSON.readTree(r.body());}
@@ -93,6 +94,38 @@ class Week8IntegrationTests {
         do {alerts=get("/repositories/"+repo+"/alerts");if(!alerts.path("items").isEmpty())break;Thread.sleep(200);}while(System.nanoTime()<until);
         assertThat(alerts.path("items").size()).isGreaterThan(0);
     }
+    @Test void sourceIsPinnedAndLineNumbersMatchThePreview() throws Exception {
+        var response = call("GET", path(file)+"/source", null);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+        var view = JSON.readTree(response.body());
+        assertThat(view.path("lineCount").asInt()).isEqualTo(6);
+        assertThat(view.path("headSha").asText()).isEqualTo(head);
+        assertThat(view.path("path").asText()).isEqualTo("A.java");
+        var lines = view.path("content").asText().lines().toList();
+        assertThat(lines.get(1)).contains("calculate");
+        var selection = call("POST",path(file)+"/ai-review-preview",Map.of("startLine",2,"endLine",5));
+        var excerpt = JSON.readTree(selection.body()).path("context").path("excerpts").get(0);
+        assertThat(excerpt.path("content").asText()).isEqualTo(String.join("\n", lines.subList(1,5)));
+        assertThat(call("GET",path(Long.MAX_VALUE)+"/source",null).statusCode()).isEqualTo(404);
+        publicAllowed=false;
+        assertThat(call("GET",path(file)+"/source",null).statusCode()).isEqualTo(403);
+        assertThat(CALLS.get()).isZero();
+    }
+
+    @Test void rangeSuggestsThePinnedFunctionWithoutCallingTheProvider() throws Exception {
+        var range = get(path(file)+"/ai-review-range");
+        assertThat(range.path("lineCount").asInt()).isEqualTo(6);
+        assertThat(range.path("functionName").asText()).endsWith("calculate");
+        assertThat(range.path("maxCcn").asInt()).isEqualTo(2);
+        assertThat(range.path("startLine").asInt()).isEqualTo(2);
+        assertThat(range.path("endLine").asInt()).isEqualTo(5);
+        assertThat(range.has("content")).isFalse();
+        assertThat(get(path(secretFile)+"/ai-review-range").path("endLine").asInt()).isEqualTo(1);
+        publicAllowed=false;
+        assertThat(call("GET",path(file)+"/ai-review-range",null).statusCode()).isEqualTo(403);
+        assertThat(CALLS.get()).isZero();
+    }
     @Test void previewUsesSnapshotBlobEvenWhenCacheHeadMovesAndConsentBindsSelection() throws Exception {
         var p=preview(file,5);assertThat(p.path("context").path("headSha").asText()).isEqualTo(head);
         try(var git=Git.open(ROOT.resolve("source").toFile())) {Files.writeString(ROOT.resolve("source/A.java"),"class A { int newHeadOnly = 99; }\n");git.add().addFilepattern(".").call();git.commit().setMessage("Move HEAD after snapshot").setAuthor("Fixture","fixture@example.invalid").call();}
@@ -100,6 +133,20 @@ class Week8IntegrationTests {
         assertThat(preview(file,5).path("contextHash").asText()).isEqualTo(p.path("contextHash").asText());
         var r=call("POST",path(file)+"/ai-reviews",selection(p.path("contextHash").asText()));assertThat(r.statusCode()).isEqualTo(200);assertThat(CALLS.get()).isEqualTo(1);
         assertThat(JSON.readTree(r.body()).path("aiGenerated").asBoolean()).isTrue();
+        String reviewId = JSON.readTree(r.body()).path("reviewId").asText();
+        String suffix = "/ai-reviews/"+reviewId+"/feedback";
+        assertThat(call("PUT",path(secretFile)+suffix,Map.of("rating","HELPFUL")).statusCode()).isEqualTo(404);
+        assertThat(call("PUT",path(file)+suffix,Map.of("rating","BAD_INPUT")).statusCode()).isEqualTo(400);
+        assertThat(call("PUT",path(file)+suffix,Map.of()).statusCode()).isEqualTo(400);
+        assertThat(call("PUT",path(file)+suffix,Map.of("rating",0)).statusCode()).isEqualTo(400);
+        for(String rating: List.of("HELPFUL","INACCURATE","NEEDS_CONTEXT","NEEDS_CONTEXT")){
+            var feedback=call("PUT",path(file)+suffix,Map.of("rating",rating));
+            assertThat(feedback.statusCode()).isEqualTo(200);
+            assertThat(JSON.readTree(feedback.body()).path("rating").asText()).isEqualTo(rating);
+        }
+        assertThat(db.queryForObject("SELECT metadata->>'feedback' FROM ai_review_audit WHERE review_id=?",
+                String.class,reviewId)).isEqualTo("NEEDS_CONTEXT");
+        assertThat(CALLS.get()).isEqualTo(1);
         String audit=db.queryForObject("SELECT metadata::text FROM ai_review_audit WHERE review_id=?",String.class,JSON.readTree(r.body()).path("reviewId").asText());assertThat(audit).contains("contextHash").doesNotContain("calculate", "riskSummary");
     }
     @Test void noConsentAndChangedPreviewNeverCallProvider() throws Exception {
@@ -118,6 +165,15 @@ class Week8IntegrationTests {
     }
     @Test void invalidProviderOutputDoesNotChangeSuccessfulSnapshot() throws Exception {
         var p=preview(file,5);mode="invalid";var r=call("POST",path(file)+"/ai-reviews",selection(p.path("contextHash").asText()));assertThat(r.statusCode()).isEqualTo(502);assertThat(r.body()).doesNotContain("wrong");assertThat(get("/snapshots/"+snapshot).path("headSha").asText()).isEqualTo(head);
+    }
+    @Test void validIdentifierWithFabricatedMetricIsRejectedBeforeAudit() throws Exception {
+        mode="wrongMetric";
+        int before=db.queryForObject("SELECT count(*) FROM ai_review_audit",Integer.class);
+        var p=preview(file,5);
+        var r=call("POST",path(file)+"/ai-reviews",selection(p.path("contextHash").asText()));
+        assertThat(r.statusCode()).isEqualTo(502);
+        assertThat(r.body()).contains("METRIC_MISMATCH").doesNotContain("Max CCN = 99");
+        assertThat(db.queryForObject("SELECT count(*) FROM ai_review_audit",Integer.class)).isEqualTo(before);
     }
     @Test void trailingJsonObjectIsRejected() throws Exception {
         var p=preview(file,5);mode="trailing";assertThat(call("POST",path(file)+"/ai-reviews",selection(p.path("contextHash").asText())).statusCode()).isEqualTo(502);

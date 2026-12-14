@@ -11,6 +11,10 @@ import static org.assertj.core.api.Assertions.*;
 class AiReviewDisabledTests {
     @Value("${local.server.port}") int port;
     @Test void disabledPreviewAndReviewNeverExposeSource() throws Exception {
+        var source=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:"+port+
+                "/api/snapshots/1/files/1/source")).GET().build(),HttpResponse.BodyHandlers.ofString());
+        assertThat(source.statusCode()).isEqualTo(403);
+        assertThat(source.body()).contains("SOURCE_VIEW_DISABLED");
         for(String endpoint:new String[]{"ai-review-preview","ai-reviews"}) {
             var r=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/snapshots/1/files/1/"+endpoint)).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString("{\"startLine\":1,\"endLine\":2,\"consent\":true,\"contextHash\":\"x\"}")).build(),HttpResponse.BodyHandlers.ofString());
             assertThat(r.statusCode()).isEqualTo(403);assertThat(r.body()).contains("AI_REVIEW_DISABLED");

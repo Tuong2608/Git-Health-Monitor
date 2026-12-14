@@ -34,16 +34,10 @@ public class ReviewContextBuilder {
     }
     public VerifiedReviewContext build(long snapshot, long file, int start, int end) {
         if (start < 1 || end < start || (long)end - start >= MAX_LINES_PER_SECTION) throw fail(HttpStatus.BAD_REQUEST, "INVALID_SELECTION");
-        var rows = db.queryForList("SELECT s.repository_id,s.head_sha,s.config_hash,s.window_start,s.window_end,r.url,f.* FROM analysis_snapshot s JOIN tracked_repository r ON r.id=s.repository_id JOIN file_metric f ON f.snapshot_id=s.id WHERE s.id=? AND f.file_id=?", snapshot, file);
-        if (rows.isEmpty()) throw fail(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND");
-        var row = rows.getFirst();
-        try {
-            if (!publicCheck.isPublic((String)row.get("url"))) throw fail(HttpStatus.FORBIDDEN, "PUBLIC_CHECK_FAILED");
-        } catch (ResponseStatusException e) { throw e; }
-        catch (Exception e) { throw fail(HttpStatus.SERVICE_UNAVAILABLE, "PUBLIC_CHECK_UNAVAILABLE"); }
+        var row = checkedFile(snapshot, file);
         long repo = ((Number)row.get("repository_id")).longValue();
         String sha = (String)row.get("head_sha"), path = (String)row.get("path_at_snapshot");
-        String source = source(repo, sha, path, start, end);
+        String source = excerpt(sourceLines(repo, sha, path), start, end);
         var metrics = new MetricEvidence(integer(row,"change_frequency"),longValue(row,"churn"),decimal(row,"max_ccn"),decimal(row,"avg_ccn"),integer(row,"function_count"),longValue(row,"nloc"),decimal(row,"hotspot_score"),decimal(row,"hhi"),(String)row.get("unavailable_reason"));
         var evidence = new LinkedHashMap<String,EvidenceReference>();
         evidence.put("E1",new EvidenceReference("E1","SNAPSHOT_METRICS","Measured metrics in the selected observation window",sha,path));
@@ -56,7 +50,44 @@ public class ReviewContextBuilder {
     public static VerifiedReviewContext withConsent(VerifiedReviewContext c, ConsentReceipt receipt, String hash) {
         return new VerifiedReviewContext(c.reviewId(),c.repositoryId(),c.snapshotId(),c.fileId(),c.headSha(),c.configHash(),c.observationWindow(),c.metrics(),c.diff(),c.excerpts(),c.evidenceAllowlist(),receipt,hash);
     }
-    String source(long repo, String sha, String path, int start, int end) {
+    private Map<String,Object> checkedFile(long snapshot, long file) {
+        var rows = db.queryForList("SELECT s.repository_id,s.head_sha,s.config_hash,s.window_start,s.window_end,r.url,f.* FROM analysis_snapshot s JOIN tracked_repository r ON r.id=s.repository_id JOIN file_metric f ON f.snapshot_id=s.id WHERE s.id=? AND f.file_id=?", snapshot, file);
+        if (rows.isEmpty()) throw fail(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND");
+        var row = rows.getFirst();
+        try {
+            if (!publicCheck.isPublic((String)row.get("url"))) throw fail(HttpStatus.FORBIDDEN, "PUBLIC_CHECK_FAILED");
+        } catch (ResponseStatusException e) { throw e; }
+        catch (Exception e) { throw fail(HttpStatus.SERVICE_UNAVAILABLE, "PUBLIC_CHECK_UNAVAILABLE"); }
+        return row;
+    }
+
+    public record SourceView(String headSha, String path, int lineCount, String content) {}
+
+    SourceView view(long snapshot, long file) {
+        var row = checkedFile(snapshot, file);
+        var sha = (String) row.get("head_sha");
+        var path = (String) row.get("path_at_snapshot");
+        var lines = sourceLines(((Number) row.get("repository_id")).longValue(), sha, path);
+        return new SourceView(sha, path, lines.size(), String.join("\n", lines));
+    }
+
+    ReviewRange suggest(long snapshot, long file) {
+        var row = checkedFile(snapshot, file);
+        var lines = sourceLines(((Number) row.get("repository_id")).longValue(),
+                (String) row.get("head_sha"), (String) row.get("path_at_snapshot"));
+        return ReviewRange.suggest(lines, integer(row, "max_ccn"));
+    }
+
+    private String excerpt(List<String> lines, int start, int end) {
+        if (end > lines.size()) throw fail(HttpStatus.BAD_REQUEST,"INVALID_SELECTION");
+        String selected = String.join("\n", lines.subList(start - 1, end));
+        if (selected.getBytes(StandardCharsets.UTF_8).length > MAX_SOURCE_BYTES) {
+            throw fail(HttpStatus.PAYLOAD_TOO_LARGE,"CONTEXT_TOO_LARGE");
+        }
+        return selected;
+    }
+
+    private List<String> sourceLines(long repo, String sha, String path) {
         Path gitDir = cache.resolve("repo-"+repo+".git").normalize();
         if (!gitDir.startsWith(cache) || !Files.isDirectory(gitDir)) throw fail(HttpStatus.SERVICE_UNAVAILABLE,"SNAPSHOT_SOURCE_UNAVAILABLE");
         try (var git = new FileRepositoryBuilder().setGitDir(gitDir.toFile()).setMustExist(true).build(); var walk = new RevWalk(git)) {
@@ -67,11 +98,7 @@ public class ReviewContextBuilder {
                 if (blob.getSize() > 2 * 1024 * 1024) throw fail(HttpStatus.PAYLOAD_TOO_LARGE,"CONTEXT_TOO_LARGE");
                 String content = new String(blob.getBytes(2*1024*1024),StandardCharsets.UTF_8);
                 if (content.indexOf('\0') >= 0) throw fail(HttpStatus.BAD_REQUEST,"INVALID_SELECTION");
-                var lines = content.lines().toList();
-                if (end > lines.size()) throw fail(HttpStatus.BAD_REQUEST,"INVALID_SELECTION");
-                String selected = String.join("\n",lines.subList(start-1,end));
-                if (selected.getBytes(StandardCharsets.UTF_8).length > MAX_SOURCE_BYTES) throw fail(HttpStatus.PAYLOAD_TOO_LARGE,"CONTEXT_TOO_LARGE");
-                return selected;
+                return content.lines().toList();
             }
         } catch (ResponseStatusException e) { throw e; }
         catch (Exception e) { throw fail(HttpStatus.SERVICE_UNAVAILABLE,"SNAPSHOT_SOURCE_UNAVAILABLE"); }

@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import measure_ai_review_metrics as m
@@ -22,6 +23,39 @@ def _valid_result(ev_ids=("E1", "E2")):
 
 
 class TestMeasureAiReviewMetrics(unittest.TestCase):
+    def test_unavailable_function_skips_without_fabricating_a_range(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(m, "wait_health"), \
+                patch.object(m, "resolve_snapshot", return_value=(1, 7)), patch.object(m, "call") as call:
+            call.side_effect = [
+                (200, {"items": [{"fileId": 1}], "page": 0, "hasNext": True}, 1),
+                (200, {"items": [{"fileId": 2}]}, 1),
+                (200, {"lineCount": 80, "startLine": 1, "endLine": 20}, 1),
+                (503, {}, 1),
+            ]
+            rep = m.run_benchmark("local", "repo", 7, 180, 2, 40, False, Path(tmp) / "report.json")
+            self.assertEqual(rep["selectedSamples"], 2)
+            self.assertEqual(rep["evaluatedSamples"], 0)
+            self.assertEqual(rep["skippedRanges"], 2)
+            self.assertEqual(rep["reviewAttempts"], 0)
+            self.assertTrue(all(c.args[1] == "GET" for c in call.call_args_list))
+
+    def test_rejected_numeric_claim_is_counted_and_raw_code_is_not_saved(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(m, "wait_health"), \
+                patch.object(m, "resolve_snapshot", return_value=(1, 7)), \
+                patch.object(m, "run_security_checks", return_value={}), patch.object(m, "call") as call:
+            call.side_effect = [
+                (200, {"items": [{"fileId": 1, "nloc": 4}]}, 1),
+                (200, {"lineCount": 29, "startLine": 24, "endLine": 29, "functionName": "test", "maxCcn": 2}, 1),
+                (200, {"providerAvailable": True, "contextHash": "hash", "context": {"excerpts": ["PRIVATE_FIXTURE"]}}, 1),
+                (502, {"code": "METRIC_MISMATCH", "detail": "PRIVATE_FIXTURE"}, 1),
+            ]
+            out = Path(tmp) / "report.json"
+            rep = m.run_benchmark("local", "repo", 7, 180, 1, 200, False, out)
+            self.assertEqual(rep["metricMismatchCount"], 1)
+            self.assertEqual(rep["cases"][0]["endLine"], 29)
+            self.assertEqual(rep["schemaPassCount"], 0)
+            self.assertNotIn("PRIVATE_FIXTURE", out.read_text(encoding="utf-8"))
+
     def test_validate_review_output_valid(self):
         ok_schema, ok_allow, errs = m.validate_review_output(_valid_result(), {"E1", "E2"})
         self.assertTrue(ok_schema)
@@ -62,7 +96,10 @@ class TestMeasureAiReviewMetrics(unittest.TestCase):
                 if self.path == "/api/health":
                     self._send(200, "OK")
                 elif self.path.startswith("/api/snapshots/7"):
-                    if "hotspots" in self.path:
+                    if self.path.endswith("/ai-review-range"):
+                        self._send(200, {"startLine": 55, "endLine": 99, "lineCount": 110,
+                                         "functionName": "calculate", "maxCcn": 8})
+                    elif "hotspots" in self.path:
                         self._send(
                             200,
                             {
@@ -80,6 +117,9 @@ class TestMeasureAiReviewMetrics(unittest.TestCase):
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if (body.get("startLine"),body.get("endLine")) not in [(55,84),(1,30)]:
+                    self._send(400,{})
+                    return
                 if self.path.endswith("/ai-review-preview"):
                     self._send(
                         200,
@@ -104,6 +144,7 @@ class TestMeasureAiReviewMetrics(unittest.TestCase):
                                     "providerName": "test-provider",
                                     "modelName": "test-model",
                                     "inputTokens": 300,
+                                    "checkedMetricClaims": 2,
                                     "outputTokens": 120,
                                 },
                             },
@@ -139,6 +180,16 @@ class TestMeasureAiReviewMetrics(unittest.TestCase):
                 self.assertEqual(rep["evidenceAllowlistPassRate"], 1.0)
                 self.assertTrue(rep["securityGuards"]["noConsentPassed"])
                 self.assertTrue(rep["securityGuards"]["badHashPassed"])
+                self.assertEqual(rep["checkedClaimCount"], 4)
+                self.assertEqual(rep["cases"][0]["startLine"], 55)
+                self.assertEqual(rep["cases"][0]["endLine"], 84)
+                self.assertTrue(rep["cases"][0]["truncated"])
+                baseline = m.run_benchmark(f"http://127.0.0.1:{port}", "example", 7,
+                                           180, 2, 30, True, out_path, selection="file-start")
+                self.assertEqual(baseline["cases"][0]["startLine"], 1)
+                self.assertEqual(baseline["successfulPreviews"], 2)
+                self.assertIsNone(baseline["securityGuards"])
+                self.assertEqual(baseline["reviewAttempts"], 0)
         finally:
             server.shutdown()
             server.server_close()

@@ -53,6 +53,35 @@ class LlmReviewServiceTests {
                 "E2", new EvidenceReference("E2", "DIFF", "Recent commit modified conditional", HEAD_SHA, "src/App.java"));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "Max CCN = 99", "CCN cao nhất là 99", "hotspotScore=0.01", "HHI 91%",
+        "CHURN: 200", "Tần suất sửa 7", "NLOC = 119", "functionCount=0", "avgCcn=3", "23 lần sửa"
+    })
+    void rejectsIncorrectMeasurementsEvenWithValidEvidence(String claim) {
+        for (String field : List.of("summary", "explanation", "check", "suggest", "limit")) {
+            var answer = """
+                {"riskSummary":"summary","evidence":[{"evidenceId":"E1","explanation":"explanation_value"}],
+                 "reviewChecklist":[{"text":"check","evidenceIds":["E1"]}],
+                 "refactorSuggestions":[{"text":"suggest","evidenceIds":["E1"]}],"limitations":["limit"]}
+                """.replace("\"" + (field.equals("explanation") ? "explanation_value" : field) + "\"", "\"" + claim + "\"");
+            var service = new LlmReviewService((p, b) -> new ProviderResponse(answer, "local", "test", 10, 20));
+            assertThat(service.review(validContext("class A {}",defaultAllowlist()),defaultBudget()))
+                    .as(field).isEqualTo(new Failure(ReviewError.METRIC_MISMATCH,false));
+        }
+    }
+
+    @Test void verifiesDecimalCommaRatiosAndDoesNotTreatCodeLinesAsMetrics() {
+        var metrics = validContext("class A {}",defaultAllowlist()).metrics();
+        var output = new ReviewOutput("Max CCN = 8, HHI: 65%, Hotspot 0,82. Dòng 77, E1.",
+                List.of(new Evidence("E1","Churn 240, avgCcn=4.5")),List.of(),List.of(),List.of());
+        assertThat(MetricClaims.check(output, metrics)).isEqualTo(5);
+        assertThat(MetricClaims.check(output, null)).isNegative();
+        var missing = new MetricEvidence(0,0L,null,null,0,0L,null,null,"NO_FUNCTIONS");
+        assertThat(MetricClaims.check(new ReviewOutput("Max CCN = 0",List.of(),List.of(),List.of(),List.of()), missing)).isNegative();
+        assertThat(MetricClaims.check(new ReviewOutput("Xem dòng 12 và E2.",List.of(),List.of(),List.of(),List.of()), missing)).isZero();
+    }
+
     @Test
     void aiT01ValidOutputAndAllowlistedEvidenceReturnsSuccessWithAiGeneratedMetadata() {
         String validJson = """
@@ -74,13 +103,17 @@ class LlmReviewServiceTests {
                 }
                 """;
         var service = new LlmReviewService(
-                (prompt, budget) -> new ProviderResponse(validJson, "fixture-provider", "fixture-model-v1", 320, 140));
+                (prompt, budget) -> {
+                    assertThat(prompt.systemMessage()).contains("metrics đo trên toàn file", "Một commit không đủ");
+                    assertThat(prompt.userMessage()).contains("ca kiểm thử cụ thể", "SOURCE_EXCERPT");
+                    return new ProviderResponse(validJson, "fixture-provider", "fixture-model-v1", 320, 140);
+                });
         var outcome = service.review(validContext("public class App {}\n", defaultAllowlist()), defaultBudget());
 
         assertThat(outcome).isInstanceOf(Success.class);
         Success s = (Success) outcome;
         assertThat(s.metadata().aiGenerated()).isTrue();
-        assertThat(s.metadata().promptVersion()).isEqualTo("ai-review/v1");
+        assertThat(s.metadata().promptVersion()).isEqualTo("ai-review/v3");
         assertThat(s.metadata().schemaVersion()).isEqualTo("ai-review-output/v1");
         assertThat(s.output().evidence()).hasSize(2);
         assertThat(s.output().reviewChecklist()).hasSize(1);

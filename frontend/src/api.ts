@@ -1,6 +1,26 @@
 export interface TrackedRepository {
   id: number; url: string; owner: string; name: string; createdAt: string
 }
+export interface RepositoryOverview extends TrackedRepository {
+  snapshotId: number | null
+  analyzedAt: string | null
+  jobStatus: string | null
+  javaFiles: number
+  scoredFiles: number
+  openAlerts: number
+  coverageComplete: boolean | null
+}
+export class ApiError extends Error {
+  readonly code: string
+  readonly status: number
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.code = code
+    this.status = status
+  }
+}
+
 const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 export async function request<T>(path: string, options: RequestInit = {}, timeoutMs = 15000): Promise<T> {
   const timeout = AbortSignal.timeout(timeoutMs)
@@ -14,7 +34,13 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
   if (!response.ok) {
     const problem = await response.json().catch(() => ({})) as { detail?: string; code?: string }
     const messages: Record<string, string> = {
+      ACTIVE_JOB_EXISTS: 'Kho này đang được phân tích. Hãy xem tiến độ trong lịch sử.',
+      QUEUE_FULL: 'Hàng đợi đã đầy. Hãy thử lại sau.',
+      INSUFFICIENT_CONTEXT: 'Chưa đủ dữ liệu để rà soát. Hãy chọn phần thân hàm cần kiểm tra.',
       INVALID_SELECTION: 'Đoạn dòng không hợp lệ hoặc vượt quá độ dài file. Hãy chọn đoạn ngắn hơn.',
+      SOURCE_VIEW_DISABLED: 'Máy chủ chưa bật trình xem mã nguồn.',
+      REVIEW_NOT_FOUND: 'Không tìm thấy lượt review của file này.',
+      INVALID_FEEDBACK: 'Hãy chọn một trong ba mức đánh giá.',
       AI_REVIEW_DISABLED: 'Máy chủ chưa bật chức năng AI review.',
       AI_PROVIDER_UNAVAILABLE: 'Máy chủ chưa cấu hình nhà cung cấp AI.',
       SNAPSHOT_SOURCE_UNAVAILABLE: 'Mã nguồn tại snapshot chưa có trong bộ nhớ lưu Git của máy chủ.',
@@ -27,6 +53,7 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
       RATE_LIMITED: 'Máy chủ đang bận hoặc đã đạt giới hạn yêu cầu. Hãy thử lại sau.',
       DEADLINE_EXCEEDED: 'AI chưa trả kết quả trong thời gian cho phép. Dữ liệu phân tích vẫn được giữ nguyên.',
       INVALID_OUTPUT: 'Đầu ra AI không hợp lệ nên chưa được hiển thị.',
+      METRIC_MISMATCH: 'AI trích sai số đo hoặc nêu số liệu chưa có trong snapshot. Kết quả đã bị loại. Bạn có thể kiểm tra chỉ số ở E1.',
       INVALID_EVIDENCE: 'AI dẫn bằng chứng ngoài dữ liệu được cung cấp nên kết quả bị từ chối.',
       PROVIDER_FAILED: 'Nhà cung cấp AI chưa trả kết quả hợp lệ.',
       SNAPSHOTS_NOT_COMPARABLE_CONFIG: 'Hai snapshot khác cấu hình hoặc độ dài cửa sổ, không thể tính chênh lệch.',
@@ -34,7 +61,7 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
     }
     const fallback = response.status === 403 ? 'Máy chủ từ chối yêu cầu. Kiểm tra quyền đăng ký và cấu hình origin.' : `Yêu cầu thất bại (${response.status}).`
     const code = problem.code ?? problem.detail ?? ''
-    throw new Error(messages[code] ? `${messages[code]} (${code})` : problem.detail ?? fallback)
+    throw new ApiError(response.status, code, messages[code] ?? problem.detail ?? fallback)
   }
   return response.json() as Promise<T>
 }
@@ -42,7 +69,7 @@ export function send<T>(path: string, method: string, body: unknown, timeoutMs =
   return request<T>(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, timeoutMs)
 }
 export function listRepositories(page = 0, signal?: AbortSignal) {
-  return request<TrackedRepository[]>(`/api/repositories?page=${page}&size=20`, { signal })
+  return request<RepositoryOverview[]>(`/api/repositories/overview?page=${page}&size=20`, { signal })
 }
 export function registerRepository(url: string) {
   return request<TrackedRepository>('/api/repositories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) })

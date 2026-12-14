@@ -190,19 +190,19 @@ def resolve_snapshot(base_url: str, repo_url: str, snapshot_id: int | None, obse
     raise RuntimeError(f"Timed out waiting for analysis job {job_id}")
 
 
-def run_security_checks(base_url: str, snapshot_id: int, file_id: int, end_line: int) -> dict:
+def run_security_checks(base_url: str, snapshot_id: int, file_id: int, start_line: int, end_line: int) -> dict:
     """Verify live 403 CONSENT_REQUIRED and 409 CONTEXT_CHANGED_PREVIEW_AGAIN guards."""
     st_consent, body_consent, ms_consent = call(
         base_url,
         "POST",
         f"/snapshots/{snapshot_id}/files/{file_id}/ai-reviews",
-        {"startLine": 1, "endLine": end_line, "consent": False, "contextHash": "0" * 64},
+        {"startLine": start_line, "endLine": end_line, "consent": False, "contextHash": "0" * 64},
     )
     st_hash, body_hash, ms_hash = call(
         base_url,
         "POST",
         f"/snapshots/{snapshot_id}/files/{file_id}/ai-reviews",
-        {"startLine": 1, "endLine": end_line, "consent": True, "contextHash": "0" * 64},
+        {"startLine": start_line, "endLine": end_line, "consent": True, "contextHash": "0" * 64},
     )
     return {
         "noConsentStatus": st_consent,
@@ -239,8 +239,11 @@ def run_benchmark(
     preview_only: bool,
     out_json: Path,
     min_interval_sec: float = 0.0,
+    selection: str = "max-ccn",
 ) -> dict:
     """Execute AI Review benchmark across top hotspot files and write structured JSON evidence."""
+    if selection not in ("max-ccn", "file-start") or not 1 <= max_lines <= 200 or samples < 1:
+        raise ValueError("Use max-ccn or file-start, 1..200 lines and a positive sample count")
     wait_health(base_url)
     repo_id, resolved_snap = resolve_snapshot(base_url, repo_url, snapshot_id, observation_days)
 
@@ -248,8 +251,14 @@ def run_benchmark(
     if st != 200 or not isinstance(page, dict) or not page.get("items"):
         raise RuntimeError(f"Hotspots unavailable for snapshot {resolved_snap}: {st} {page}")
 
-    candidates = [it for it in page["items"] if (it.get("nloc") or 0) >= 10] or list(page["items"])
-    selected = candidates[: max(1, min(samples, len(candidates)))]
+    # Both arms use exactly the same ranked sample. NLOC is not a physical line index.
+    selected = page["items"][:samples]
+    while len(selected) < samples and page.get("hasNext"):
+        next_page = int(page["page"]) + 1
+        st, page, _ = call(base_url, "GET", f"/snapshots/{resolved_snap}/hotspots?page={next_page}&size=50")
+        if st != 200 or not isinstance(page, dict) or not page.get("items"):
+            raise RuntimeError(f"Hotspot page {next_page} unavailable for snapshot {resolved_snap}")
+        selected.extend(page["items"][:samples - len(selected)])
 
     preview_latencies: list[float] = []
     review_latencies: list[float] = []
@@ -264,27 +273,40 @@ def run_benchmark(
     for idx, item in enumerate(selected):
         file_id = int(item["fileId"])
         file_path = str(item.get("pathAtSnapshot", ""))
-        nloc = int(item.get("nloc") or 20)
-        end_line = max(5, min(max_lines, nloc))
+        status, hint, ms_range = call(base_url, "GET", f"/snapshots/{resolved_snap}/files/{file_id}/ai-review-range")
+        record = {"index": idx + 1, "fileId": file_id, "pathAtSnapshot": file_path,
+                  "rangeStatus": status, "rangeLatencyMs": round(ms_range, 2)}
+        case_records.append(record)
+        if status != 200 or not isinstance(hint, dict):
+            record["skipped"] = "RANGE_UNAVAILABLE"
+            continue
+        count = hint.get("lineCount")
+        if type(count) is not int or count <= 0:
+            record["skipped"] = "EMPTY_OR_INVALID_FILE"
+            continue
+        if selection == "max-ccn":
+            start_line, last = hint.get("startLine"), hint.get("endLine")
+            if not hint.get("functionName") or type(start_line) is not int or type(last) is not int or not 1 <= start_line <= last <= count:
+                record["skipped"] = "NO_MEASURED_FUNCTION"
+                continue
+            record.update({"functionName": hint["functionName"], "maxCcn": hint.get("maxCcn")})
+        else:
+            start_line, last = 1, count
+        end_line = min(last, start_line + max_lines - 1)
+        record.update({"startLine": start_line, "endLine": end_line, "lineCount": count,
+                       "truncated": end_line < last or (selection == "max-ccn" and bool(hint.get("truncated")))})
 
         st_prev, prev_body, ms_prev = call(
             base_url,
             "POST",
             f"/snapshots/{resolved_snap}/files/{file_id}/ai-review-preview",
-            {"startLine": 1, "endLine": end_line},
+            {"startLine": start_line, "endLine": end_line},
         )
         preview_ok = st_prev == 200 and isinstance(prev_body, dict) and bool(prev_body.get("contextHash"))
         if preview_ok:
             preview_latencies.append(ms_prev)
 
-        record: dict = {
-            "index": idx + 1,
-            "fileId": file_id,
-            "pathAtSnapshot": file_path,
-            "endLine": end_line,
-            "previewStatus": st_prev,
-            "previewLatencyMs": round(ms_prev, 2),
-        }
+        record.update({"previewStatus": st_prev, "previewLatencyMs": round(ms_prev, 2)})
 
         if preview_ok and not preview_only:
             provider_avail = bool(prev_body.get("providerAvailable"))
@@ -302,7 +324,7 @@ def run_benchmark(
                     "POST",
                     f"/snapshots/{resolved_snap}/files/{file_id}/ai-reviews",
                     {
-                        "startLine": 1,
+                        "startLine": start_line,
                         "endLine": end_line,
                         "contextHash": prev_body["contextHash"],
                         "consent": True,
@@ -332,21 +354,27 @@ def run_benchmark(
                             "modelName": meta.get("modelName"),
                             "inputTokens": meta.get("inputTokens"),
                             "outputTokens": meta.get("outputTokens"),
+                            "checkedMetricClaims": meta.get("checkedMetricClaims"),
+                            "promptVersion": meta.get("promptVersion"),
                             "schemaValid": schema_ok,
                             "evidenceAllowlistValid": allow_ok,
                             "validationErrors": val_errors,
                         }
                     )
                 else:
-                    record["reviewError"] = rev_body
-        case_records.append(record)
+                    record["reviewError"] = (rev_body.get("code") or rev_body.get("detail")) if isinstance(rev_body, dict) else "HTTP_ERROR"
 
-    sec_end = case_records[0]["endLine"] if case_records else 15
-    sec_file = int(selected[0]["fileId"])
-    security_guards = run_security_checks(base_url, resolved_snap, sec_file, sec_end)
+    ready = next((r for r in case_records if r.get("providerAvailable") and r.get("previewStatus") == 200), None)
+    security_guards = run_security_checks(base_url, resolved_snap, ready["fileId"], ready["startLine"], ready["endLine"]) if ready else None
 
     report = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
+        "selection": selection,
+        "maxLines": max_lines,
+        "metricMismatchCount": sum(r.get("reviewError") == "METRIC_MISMATCH" for r in case_records),
+        "checkedClaimCount": sum(r.get("checkedMetricClaims") or 0 for r in case_records),
+        "skippedRanges": sum("skipped" in r for r in case_records),
+        "successfulPreviews": len(preview_latencies),
         "kind": "AI_REVIEW_METRICS_MUC4",
         "measuredAtUtc": datetime.now(timezone.utc).isoformat(),
         "baseUrl": base_url,
@@ -354,7 +382,8 @@ def run_benchmark(
         "repositoryUrl": repo_url,
         "snapshotId": resolved_snap,
         "requestedSamples": samples,
-        "evaluatedSamples": len(case_records),
+        "selectedSamples": len(case_records),
+        "evaluatedSamples": sum("previewStatus" in r for r in case_records),
         "previewOnly": preview_only,
         "minIntervalSec": min_interval_sec,
         "providersObserved": sorted(providers_seen),
@@ -381,9 +410,11 @@ def main() -> None:
     parser.add_argument("--snapshot-id", type=int, default=None)
     parser.add_argument("--observation-days", type=int, default=365)
     parser.add_argument("--samples", type=int, default=8)
-    parser.add_argument("--max-lines", type=int, default=40)
+    parser.add_argument("--selection", choices=["max-ccn", "file-start"], default="max-ccn")
+    parser.add_argument("--max-lines", type=int, default=200)
     parser.add_argument("--preview-only", action="store_true")
-    parser.add_argument("--min-interval-sec", type=float, default=0.0)
+    parser.add_argument("--min-interval-sec", type=float, default=13.0,
+                        help="Seconds between requests (default accommodates 5 reviews per minute)")
     parser.add_argument("--out-json", type=Path, required=True)
     args = parser.parse_args()
 
@@ -394,6 +425,7 @@ def main() -> None:
         observation_days=args.observation_days,
         samples=args.samples,
         max_lines=args.max_lines,
+        selection=args.selection,
         preview_only=args.preview_only,
         out_json=args.out_json,
         min_interval_sec=args.min_interval_sec,
